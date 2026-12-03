@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import time
 
 from baiaidle.cyclopedia import get_item_farmspots_and_protect, set_item_no_sell
 from baiaidle.hunts import change_hunt
@@ -354,15 +355,27 @@ async def deliver_battlepass_mission(tab) -> tuple[bool, list[dict]]:
             if not c["ready"]:
                 pending_deliveries.append(c)
 
-    # Se alguma entrega foi concluída e o bot tinha marcado "Não vender", restaura agora
-    if total_deliveries > 0 and get_setting("bp_delivery_marked_no_sell", False):
+    # Se alguma entrega foi concluída, restaura a flag "Não vender" que o bot marcou
+    # e limpa o rastreamento da entrega. A limpeza NÃO pode depender da flag
+    # bp_delivery_marked_no_sell: quando o item já estava protegido pelo jogador,
+    # a flag fica False e bp_delivery_item/bp_delivery_hunt permaneciam staleness,
+    # travando a hunt em uma caçada que já não é mais necessária.
+    if total_deliveries > 0:
         tracked_item = get_setting("bp_delivery_item", "")
         if tracked_item:
             await close_battlepass(tab)
-            await set_item_no_sell(tab, tracked_item, enable=False)
-            set_setting("bp_delivery_marked_no_sell", False)
-            set_setting("bp_delivery_item", "")
-            set_setting("bp_delivery_hunt", "")
+            if get_setting("bp_delivery_marked_no_sell", False):
+                await set_item_no_sell(tab, tracked_item, enable=False)
+            still_pending = False
+            try:
+                check = await get_battlepass_delivery_progress(tab, tracked_item)
+                still_pending = bool(check and not check.get("ready"))
+            except Exception as e:
+                print(f"[Passe] Aviso ao confirmar pendência da entrega '{tracked_item}': {e}")
+            if not still_pending:
+                set_setting("bp_delivery_item", "")
+                set_setting("bp_delivery_hunt", "")
+        set_setting("bp_delivery_marked_no_sell", False)
 
     return (total_claims + total_deliveries) > 0, pending_deliveries
 
@@ -514,6 +527,8 @@ async def setup_battlepass_delivery_farm(
     set_setting("bp_delivery_item", item_name)
     set_setting("bp_delivery_marked_no_sell", bool(info.get("marked_no_sell_by_bot")))
     set_setting("bp_delivery_hunt", hunt_name)
+    # Timestamp da entrega: permite detectar registros staleness que travariam a hunt.
+    set_setting("bp_delivery_at", time.time())
 
     ok_ch, ch_msg = await change_hunt(tab, hunt_name)
 

@@ -2,6 +2,7 @@ import asyncio
 import json
 
 from baiaidle.hunts import get_hunt_level, get_hunt_info
+from baiaidle.missions import set_active_guild_task, clear_active_guild_task
 
 
 def extract_execute_result(result):
@@ -577,6 +578,8 @@ async def process_guild_tasks(tab, on_message=None):
             await asyncio.sleep(1.5)
             
     if delivered:
+        # A entrega libera a hunt: limpa a registry para o Codex poder retomar.
+        clear_active_guild_task()
         data = await interact_with_guild_tasks(tab, action="read")
         tasks = data.get("tasks", []) if isinstance(data, dict) else data
         overview = data.get("overview", {}) if isinstance(data, dict) else {}
@@ -587,7 +590,9 @@ async def process_guild_tasks(tab, on_message=None):
         t = tasks_in_progress[0]
         if not t['is_tracking']:
             await track_task_on_hud(tab, t['name'], t.get('category'))
-            
+
+        # Registra a task como dona da hunt antes de navegar até ela.
+        set_active_guild_task(t['name'], t.get('category'), t.get('hunt') or t['name'])
         # Clica diretamente em 'Ir para a hunt' pelo botão nativo
         await go_to_guild_task_hunt(tab, t['name'], t.get('category'))
         await asyncio.sleep(0.5)
@@ -718,6 +723,9 @@ async def accept_specific_task(tab, difficulty_choice, category=None, on_message
         
         # 1. Clica em 'Aceitar' no card específico da task
         await interact_with_guild_tasks(tab, action="accept", target_task_name=target_name, target_category=target_cat)
+        # Registra a task como dona da hunt antes de navegar, para o Codex não
+        # roubar a caçada na próxima iteração do loop de vendas.
+        set_active_guild_task(target_name, target_cat, target_name)
         if on_message: 
             await on_message(f"📜 *Task Aceita{cat_label}:*\nIniciando caçada em {target_name}{lvl_str}...")
             
@@ -831,6 +839,8 @@ async def auto_select_best_guild_task(tab, avg_char_level: int, on_message=None)
             await asyncio.sleep(1.5)
 
     if delivered:
+        # A entrega libera a hunt: limpa a registry para o Codex poder retomar.
+        clear_active_guild_task()
         data = await interact_with_guild_tasks(tab, action="read")
         tasks = data.get("tasks", []) if isinstance(data, dict) else data
 
@@ -840,6 +850,8 @@ async def auto_select_best_guild_task(tab, avg_char_level: int, on_message=None)
         t = tasks_in_progress[0]
         if not t['is_tracking']:
             await track_task_on_hud(tab, t['name'], t.get('category'))
+        # Registra a task como dona da hunt antes de navegar até ela.
+        set_active_guild_task(t['name'], t.get('category'), t.get('hunt') or t['name'])
         await go_to_guild_task_hunt(tab, t['name'], t.get('category'))
         await asyncio.sleep(0.5)
         await close_guild_modal(tab)
@@ -899,6 +911,9 @@ async def auto_select_best_guild_task(tab, avg_char_level: int, on_message=None)
 
         # Clica em 'Aceitar' no card específico
         await interact_with_guild_tasks(tab, action="accept", target_task_name=target_name, target_category=target_cat)
+        # Registra a task como dona da hunt ANTES de navegar, para o Codex não
+        # roubar a caçada na próxima iteração do loop de vendas.
+        set_active_guild_task(target_name, target_cat, target_name)
         went_to_hunt = False
         for _ in range(10):
             await asyncio.sleep(0.3)

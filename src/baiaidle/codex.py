@@ -715,14 +715,38 @@ async def get_codex_attribute_queue(tab, attribute: str = "critDmg", max_party_l
     return queue
 
 
-async def check_and_advance_codex_focus(tab, on_message=None) -> dict:
+async def check_and_advance_codex_focus(tab, on_message=None, respect_missions: bool = True) -> dict:
     """
     Verifica a fila de progresso do atributo de Codex ativo.
     Garante segurança da party comparando o level da hunt contra o nível médio dos personagens.
     Retorna para a hunt padrão caso termine as hunts disponíveis ou todas excedam o level seguro.
+
+    `respect_missions` (padrão True) faz esta função NUNCA mover a party enquanto uma
+    Task da Guilda ou uma Missão de Entrega do Passe exigir uma hunt específica.
+    O Codex é a prioridade mais baixa da hierarquia de caçada.
     """
     if not get_setting("codex_focus_enabled", False):
         return {"enabled": False}
+
+    # ============================================================
+    # GUARDA DE MISSÕES: a hunt pertence à missão, não ao Codex
+    # ============================================================
+    if respect_missions:
+        try:
+            from baiaidle.missions import get_blocking_mission
+
+            blocking = await get_blocking_mission(tab)
+        except Exception as e:
+            print(f"[Codex Foco] Aviso ao verificar missões ativas: {e}")
+            blocking = None
+
+        if blocking:
+            safe_print(f"[Codex Foco] Suspenso: {blocking['label']} prende a hunt atual.")
+            return {
+                "enabled": True,
+                "blocked_by_mission": True,
+                "mission": blocking,
+            }
 
     attribute = get_setting("codex_focus_attribute", "critDmg")
     attr_label = CODEX_ATTRIBUTES.get(attribute, attribute)
