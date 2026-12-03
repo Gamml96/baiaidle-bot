@@ -45,6 +45,7 @@ from baiaidle.halloween import (
 )
 from baiaidle.recovery import dismiss_welcome_and_popups
 from baiaidle.settings import get_setting
+from baiaidle.missions import get_active_guild_task
 
 # ================================================================
 # CONFIGURAÇÃO
@@ -405,15 +406,14 @@ def is_city_location(location: str | None) -> bool:
     return any(k in loc for k in ["cidade", "city"])
 
 
-async def resolve_target_hunt(tab, stats: HuntStats | None = None) -> str:
+async def resolve_priority_hunt(tab, stats: HuntStats | None = None) -> str:
     """
-    Identifica a hunt atual. Se for desconhecida ou se o personagem estiver no treino/casa,
-    retorna a hunt prioritária com base na hierarquia:
-    1. Missão do Passe de Batalha ativa no HUD (resolvida para o nome canônico)
-    2. Task da Guilda ativa no HUD (resolvida para o nome canônico)
-    3. Foco em Codex (se ativado)
-    4. Última hunt válida antes de ir para o treino (stats.last_hunt)
-    5. Hunt padrão (default_hunt)
+    Calcula a hunt prioritária ignorando a localização atual.
+    Hierarquia (missões são obrigação, Codex é escolha):
+    1. Missão ativa que prende a hunt (Entrega do Passe, depois Task da Guilda)
+    2. Foco em Codex (se ativado)
+    3. Última hunt válida antes de ir para o treino (stats.last_hunt)
+    4. Hunt padrão (default_hunt)
     """
     fallback = (stats.default_hunt if stats and stats.default_hunt else DEFAULT_HUNT)
     if stats and getattr(stats, "last_hunt", None):
@@ -424,32 +424,31 @@ async def resolve_target_hunt(tab, stats: HuntStats | None = None) -> str:
         if codex_hunt:
             fallback = codex_hunt
 
+    # A missão tem prioridade SOBRE o Codex: ela é uma obrigação de caçada,
+    # o Codex apenas escolhe onde caçar quando não há obrigação.
     try:
-        from baiaidle.battlepass import get_tracked_battlepass_progress
-        from baiaidle.guild import get_tracked_task_progress
-        bp_delivery_hunt = get_setting("bp_delivery_hunt", "")
-        if bp_delivery_hunt:
-            info = get_hunt_info(bp_delivery_hunt)
-            fallback = info["name"] if info and info.get("name") else bp_delivery_hunt
-        else:
-            bp_data = await get_tracked_battlepass_progress(tab)
-            if bp_data and not bp_data.get("finished") and bp_data.get("requires_hunt_change"):
-                bp_hunt = bp_data["hunt_name"]
-                info = get_hunt_info(bp_hunt)
-                fallback = info["name"] if info and info.get("name") else bp_hunt
-            else:
-                task_data = await get_tracked_task_progress(tab)
-                if task_data and not task_data.get("finished"):
-                    task_hunt = task_data["name"]
-                    info = get_hunt_info(task_hunt)
-                    fallback = info["name"] if info and info.get("name") else task_hunt
-    except Exception:
-        pass
+        from baiaidle.missions import get_blocking_mission
+
+        mission = await get_blocking_mission(tab)
+        if mission and mission.get("hunt"):
+            fallback = mission["hunt"]
+    except Exception as e:
+        print(f"[Hunt] Aviso ao resolver missão bloqueante: {e}")
 
     # Garante que fallback preserve o tier (ex: 'Kongra · Nightmare') caso tenha sido informado
     info_fb = get_hunt_info(fallback)
     if info_fb and info_fb.get("name"):
         fallback = info_fb.get("display_name") or info_fb["name"]
+
+    return fallback
+
+
+async def resolve_target_hunt(tab, stats: HuntStats | None = None) -> str:
+    """
+    Identifica a hunt atual. Se for desconhecida ou se o personagem estiver no treino/casa,
+    retorna a hunt prioritária (ver resolve_priority_hunt).
+    """
+    fallback = await resolve_priority_hunt(tab, stats)
 
     current = await get_current_hunt_with_tier(tab)
     if not current or not isinstance(current, str):
@@ -1387,15 +1386,12 @@ async def run_sell(
                             delivered, progress = await process_codex_routine(tab, current_hunt, on_message)
                             stats.codex_progress = progress
                             if get_setting("codex_focus_enabled", False):
-                                bp_active = await get_tracked_battlepass_progress(tab)
-                                guild_active = await get_tracked_task_progress(tab)
-                                bp_blocks_codex = bool(bp_active and not bp_active.get("finished") and bp_active.get("requires_hunt_change"))
-                                has_active_mission = bp_blocks_codex or (guild_active and not guild_active.get("finished"))
-                                if not has_active_mission:
-                                    await check_and_advance_codex_focus(tab, on_message)
-                                else:
-                                    active_label = f"Passe ({bp_active['hunt_name']})" if bp_blocks_codex else f"Task ({guild_active['name']})"
-                                    print(f"[Codex Foco] Pausado temporariamente enquanto {active_label} estiver em andamento.")
+                                # check_and_advance_codex_focus consulta a mesma guarda de
+                                # missões (Entrega do Passe > Task da Guilda) antes de mover a party.
+                                focus_res = await check_and_advance_codex_focus(tab, on_message)
+                                if focus_res.get("blocked_by_mission"):
+                                    mission_label = focus_res["mission"]["label"]
+                                    print(f"[Codex Foco] Pausado temporariamente enquanto {mission_label} estiver em andamento.")
                     else:
                         stats.is_in_invasion = True
 
@@ -1496,7 +1492,16 @@ async def run_sell(
                 # ====================================================
                 if not stop_event.is_set() and pause_event.is_set() and not stats.is_in_invasion and not stats.is_in_expedition:
                     task_data = await get_tracked_task_progress(tab)
-                    
+
+                    # RECONCILIAÇÃO: existe uma task registrada como dona da hunt, mas o
+                    # HUD não reporta progresso (task abandonada manualmente, texto alterado
+                    # para "pronta para entregar", ou leitura falha). Sem isto a registry
+                    # travaria o Codex indefinidamente.
+                    if not task_data and get_active_guild_task() and get_setting("auto_missions_after_boss", True):
+                        print("[Guild] Task registrada sem progresso no HUD: reconciliando com o menu da Guilda...")
+                        avg_lvl = await get_party_average_level(tab)
+                        await auto_select_best_guild_task(tab, avg_lvl, on_message)
+
                     if task_data and task_data.get("finished"):
                         msg = f"✅ *Task Finalizada!* ({task_data['name']})\nIndo até a Guilda entregar e buscar uma nova..."
                         print(msg.replace('*', ''))
@@ -1509,7 +1514,9 @@ async def run_sell(
                             avg_lvl = await get_party_average_level(tab)
                             success, g_msg = await auto_select_best_guild_task(tab, avg_lvl, on_message)
                             if g_msg in ["finalizado", "nenhuma_compativel"]:
-                                target_hunt = (get_setting("codex_focus_hunt") if get_setting("codex_focus_enabled", False) and get_setting("codex_focus_hunt") else (stats.default_hunt or DEFAULT_HUNT))
+                                # Nenhuma task nova: devolve a hunt pela hierarquia completa
+                                # (entrega do Passe > Codex > last_hunt > default_hunt).
+                                target_hunt = await resolve_priority_hunt(tab, stats)
                                 await change_hunt(tab, target_hunt)
                                 stats.force_sell = True
                                 if on_message:
@@ -1548,7 +1555,8 @@ async def run_sell(
                                 # Passe concluído! Tenta passar para tasks da Guilda se disponíveis
                                 g_success, g_msg = await auto_select_best_guild_task(tab, avg_lvl, on_message)
                                 if g_msg in ["finalizado", "nenhuma_compativel"]:
-                                    target_hunt = (get_setting("codex_focus_hunt") if get_setting("codex_focus_enabled", False) and get_setting("codex_focus_hunt") else (stats.default_hunt or DEFAULT_HUNT))
+                                    # Nenhuma missão ativa: devolve a hunt pela hierarquia completa.
+                                    target_hunt = await resolve_priority_hunt(tab, stats)
                                     await change_hunt(tab, target_hunt)
                                     stats.force_sell = True
                                     if on_message:
@@ -1557,7 +1565,7 @@ async def run_sell(
                             try:
                                 success, bp_msg = await process_battlepass(tab, on_message)
                                 if bp_msg in ["finalizado", "nenhuma_nova"]:
-                                    target_hunt = (get_setting("codex_focus_hunt") if get_setting("codex_focus_enabled", False) and get_setting("codex_focus_hunt") else (stats.default_hunt or DEFAULT_HUNT))
+                                    target_hunt = await resolve_priority_hunt(tab, stats)
                                     await change_hunt(tab, target_hunt)
                                     stats.force_sell = True
                                     if on_message:

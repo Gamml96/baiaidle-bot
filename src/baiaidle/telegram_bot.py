@@ -98,7 +98,8 @@ from baiaidle.actions import (
     get_loot_analyzer_coins,
     get_hud_data,
 )
-from baiaidle.sell import format_number, format_duration, is_training_location, DEFAULT_HUNT
+from baiaidle.sell import format_number, format_duration, is_training_location, DEFAULT_HUNT, resolve_priority_hunt
+from baiaidle.missions import set_active_guild_task, get_blocking_mission
 
 
 
@@ -366,6 +367,32 @@ class TelegramController:
                 await self.auto_boss_instance.send_message("🏹 Hunt retomada automaticamente.")
             self.auto_boss_instance = None
 
+    async def _report_codex_result(self, res: dict, reply, *, label: str = "Alvo"):
+        """
+        Apresenta o resultado de check_and_advance_codex_focus.
+        Quando o Codex foi suspenso por uma missão ativa, explica o motivo em vez
+        de ficar silencioso (res.get("target") vem ausente nesse caso).
+        """
+        if not res:
+            return
+        if res.get("blocked_by_mission"):
+            mission = res.get("mission") or {}
+            await reply(
+                "⏸️ *Foco do Codex suspenso temporariamente.*\n"
+                f"🎯 {mission.get('label', 'Missão ativa')} prendeu a caçada.\n"
+                "🔁 O Codex retoma sozinho assim que a missão for concluída/entregue.",
+                parse_mode="Markdown",
+            )
+            return
+        if res.get("target"):
+            t = res["target"]
+            lvl = f" · Lv. {t['hunt_level']}" if t.get("hunt_level") else ""
+            await reply(
+                f"📍 *{label}:* `{t['hunt_name']}` ({t['pct_str']} concluído{lvl})\n"
+                f"🎁 Recompensa: {t['bonus']}",
+                parse_mode="Markdown",
+            )
+
     async def run_auto_missions(self, on_message=None):
         """
         Executa a cadeia autônoma de missões:
@@ -418,6 +445,7 @@ class TelegramController:
             task_tracked = await get_tracked_task_progress(self.bot.tab)
             if task_tracked and not task_tracked.get("finished"):
                 guild_desc = f"Já em andamento ({task_tracked['name']})"
+                set_active_guild_task(task_tracked["name"], None, task_tracked["name"])
                 await change_hunt(self.bot.tab, task_tracked["name"])
                 started_new_hunt = True
             else:
@@ -438,9 +466,10 @@ class TelegramController:
                 except Exception as e:
                     guild_desc = f"Erro: {e}"
 
-        # Se nenhuma missão nova foi iniciada (todas feitas ou incompatíveis), retorna para Codex ou Hunt padrão
+        # Se nenhuma missão nova foi iniciada (todas feitas ou incompatíveis), retorna
+        # para a hunt pela hierarquia completa: missão ativa > Codex > last_hunt > padrão.
         if not started_new_hunt:
-            fallback_target = (get_setting("codex_focus_hunt") if get_setting("codex_focus_enabled", False) and get_setting("codex_focus_hunt") else (self.bot.hunt_stats.default_hunt if hasattr(self.bot, "hunt_stats") and self.bot.hunt_stats and self.bot.hunt_stats.default_hunt else DEFAULT_HUNT))
+            fallback_target = await resolve_priority_hunt(self.bot.tab, getattr(self.bot, "hunt_stats", None))
             await change_hunt(self.bot.tab, fallback_target)
             if send_fn:
                 summary = (
@@ -1455,9 +1484,12 @@ class TelegramController:
         await update.message.reply_text(
             f"⚙️ *Auto Missões Pós-Boss:* {st}\n\n"
             f"Quando ativado, ao finalizar o AutoBoss o bot verifica automaticamente:\n"
-            f"1. Passe de Batalha (Difícil ➔ Média ➔ Fácil)\n"
+            f"1. Passe de Batalha (entregas prontas e missões de kill)\n"
             f"2. Tasks da Guilda (Semanais ➔ Diárias, Difícil ➔ Média ➔ Fácil)\n"
             f"Comparando com a média de level da party.\n\n"
+            f"_As missões de kill do Passe contam em qualquer caçada. Já as missões de_ "
+            f"_ENTREGA definem uma hunt específica pelo \"Onde farmar\" da Cyclopedia,_ "
+            f"_e essa hunt tem prioridade sobre o Auto Codex._\n\n"
             f"Comandos:\n"
             f"• `/automissoes on` - Ativa execução automática pós-boss\n"
             f"• `/automissoes off` - Desativa execução automática\n"
@@ -1665,13 +1697,7 @@ class TelegramController:
                 self.bot.pause_hunt()
                 try:
                     res = await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
-                    if res.get("target"):
-                        t = res["target"]
-                        await update.message.reply_text(
-                            f"📍 *Alvo Definido:* `{t['hunt_name']}` ({t['pct_str']} concluído)\n"
-                            f"🎁 Recompensa: {t['bonus']}",
-                            parse_mode="Markdown"
-                        )
+                    await self._report_codex_result(res, update.message.reply_text, label="Alvo Definido")
                 except Exception as e:
                     await update.message.reply_text(f"❌ Erro ao alinhar alvo do Codex: {e}")
                 finally:
@@ -1713,13 +1739,7 @@ class TelegramController:
                 self.bot.pause_hunt()
                 try:
                     res = await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
-                    if res.get("target"):
-                        t = res["target"]
-                        await update.message.reply_text(
-                            f"📍 *Primeiro Alvo:* `{t['hunt_name']}` ({t['pct_str']} concluído)\n"
-                            f"🎁 Bônus: {t['bonus']}",
-                            parse_mode="Markdown"
-                        )
+                    await self._report_codex_result(res, update.message.reply_text, label="Primeiro Alvo")
                 except Exception as e:
                     await update.message.reply_text(f"❌ Erro ao alinhar alvo: {e}")
                 finally:
@@ -2273,7 +2293,8 @@ class TelegramController:
                 async with self.action_lock:
                     self.bot.pause_hunt()
                     try:
-                        await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
+                        res = await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
+                        await self._report_codex_result(res, query.message.reply_text)
                     except Exception as e:
                         print(f"Erro ao avançar foco do Codex: {e}")
                     finally:
@@ -2293,7 +2314,8 @@ class TelegramController:
                 async with self.action_lock:
                     self.bot.pause_hunt()
                     try:
-                        await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
+                        res = await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
+                        await self._report_codex_result(res, query.message.reply_text)
                     except Exception as e:
                         print(f"Erro ao alinhar foco após clique: {e}")
                     finally:
@@ -2730,7 +2752,8 @@ class TelegramController:
                 async with self.action_lock:
                     self.bot.pause_hunt()
                     try:
-                        await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
+                        res = await check_and_advance_codex_focus(self.bot.tab, on_message=self.bot.on_message)
+                        await self._report_codex_result(res, query.message.reply_text)
                     except Exception as e:
                         print(f"Erro ao avançar foco do Codex no cfg: {e}")
                     finally:
