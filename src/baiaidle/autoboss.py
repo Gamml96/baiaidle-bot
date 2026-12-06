@@ -3225,59 +3225,49 @@ async def monitor_boss(
         )
 
         # Se a barra sumiu, avalia se vencemos ou perdemos
-        if not data or not data.get(
-            "found"
-        ):
-
-            banner = await get_banner(
-                tab
-            )
-
+        if not data or not data.get("found"):
+            # Primeiro tenta ler o banner, mas dá um pequeno delay
+            # Isso evita falsos positivos de derrota em batalhas rápidas
+            await asyncio.sleep(0.5)
+            banner = await get_banner(tab)
+            
             banner_text = ""
-
             if banner:
-
-                banner_text = (
-                    banner.get(
-                        "text",
-                        ""
-                    )
-                    or ""
-                )
-
-            normalized_banner = (
-                banner_text.lower()
-            )
-
-            normalized_boss = (
-                boss_name.lower()
-            )
-
+                banner_text = banner.get("text", "") or ""
+            
+            normalized_banner = banner_text.lower()
+            normalized_boss = boss_name.lower()
+            
             # Verifica se o texto de vitória padrão apareceu
             if (
-                normalized_boss
-                in normalized_banner
+                normalized_boss in normalized_banner
                 and (
-                    "derrotado"
-                    in normalized_banner
-                    or
-                    "defeat"
-                    in normalized_banner
+                    "derrotado" in normalized_banner
+                    or "defeat" in normalized_banner
                 )
             ):
-
                 print(
                     f"{boss_name} derrotado!"
                 )
-                
                 return True
-
-            else:
-
-                print(
-                    f"Bossbar de {boss_name} desapareceu sem mensagem de vitória. Luta perdida."
-                )
-
+            
+            # Se não temos certeza do banner, verifica HP da party
+            # Isso solve o problema de batalha rápida
+            try:
+                hud_data = await get_hud_data(tab)
+                party_hp = hud_data.get("party_hp_pct", 100)
+                
+                if party_hp and int(party_hp) > 10:
+                    # Party viva → provavelmente vitória
+                    print(f"{boss_name} derrotado! (confirmado por HP da party)")
+                    return True
+                else:
+                    # Party com HP baixo/morta → derrota
+                    print(f"Bossbar de {boss_name} desapareceu sem mensagem clara. Party em estado crítico. Considerado como derrota.")
+                    return False
+            except Exception:
+                # Fallback conservador se não conseguir ler o HUD
+                print(f"Bossbar de {boss_name} desapareceu sem mensagem de vitória. Considerando como derrota.")
                 return False
 
         state = (
