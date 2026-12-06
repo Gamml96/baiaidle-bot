@@ -37,15 +37,16 @@ class TestAutoBossLevels(unittest.TestCase):
         self.assertEqual(get_blocked_level("Infernal Demon"), 350 - SAFE_MARGIN)
 
     def test_victory_at_safe_level_keeps_block(self):
-        record_victory("Infernal Demon", 345)
-        record_defeat("Infernal Demon", 350)  # bloqueia 345
+        blocked = 350 - SAFE_MARGIN
+        record_victory("Infernal Demon", blocked)
+        record_defeat("Infernal Demon", 350)
         # Vencer no nivel seguro NAO deve reabrir o maximo automaticamente
-        record_victory("Infernal Demon", 345)
-        self.assertEqual(get_blocked_level("Infernal Demon"), 345)
-        self.assertEqual(resolve_target_level("Infernal Demon", "max"), 345)
+        record_victory("Infernal Demon", blocked)
+        self.assertEqual(get_blocked_level("Infernal Demon"), blocked)
+        self.assertEqual(resolve_target_level("Infernal Demon", "max"), blocked)
 
     def test_victory_above_block_clears_it(self):
-        record_defeat("Infernal Demon", 350)  # bloqueia 345
+        record_defeat("Infernal Demon", 350)  # bloqueia 349
         # Vitoria acima do bloqueio torna o bloqueio obsoleto
         record_victory("Infernal Demon", 360)
         self.assertIsNone(get_blocked_level("Infernal Demon"))
@@ -100,15 +101,16 @@ class TestAutoBossLevels(unittest.TestCase):
 
     def test_saved_level_respects_block(self):
         record_victory("Infernal Demon", 345)
-        record_defeat("Infernal Demon", 350)
+        # Morreu num nivel mais baixo que o maximo salvo -> bloqueio conservador
+        record_defeat("Infernal Demon", 340)
         blocked = get_blocked_level("Infernal Demon")
-        # Nivel salvo acima do bloqueado -> retorna bloqueado
+        # Nivel salvo (345) acima do bloqueado (339) -> retorna bloqueado
         result = resolve_target_level("Infernal Demon", None)
         self.assertEqual(result, blocked)
 
     def test_multiple_defeats_keep_most_conservative(self):
-        record_defeat("Infernal Demon", 350)  # bloqueia 345
-        record_defeat("Infernal Demon", 300)  # bloqueia 295
+        record_defeat("Infernal Demon", 350)  # bloqueia 349
+        record_defeat("Infernal Demon", 300)  # bloqueia 299
         self.assertEqual(get_blocked_level("Infernal Demon"), 300 - SAFE_MARGIN)
 
     def test_clear_removes_history(self):

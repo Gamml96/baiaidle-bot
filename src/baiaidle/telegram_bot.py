@@ -1005,8 +1005,8 @@ class TelegramController:
             lines.append(f"• `{boss_name}`: " + " · ".join(parts))
 
         lines.append(
-            "\n🛡️ Ao morrer, o bot bloqueia o nível (margem de segurança) para "
-            "não repetir a morte.\n"
+            "\n🛡️ Ao morrer, o bot bloqueia o nível recuando 1 nível "
+            "(ex: morreu no 350 → limite 349) para não repetir a morte.\n"
             "O bloqueio continua ativo mesmo após vencer no nível seguro, para "
             "o bot não tentar o máximo e morrer de novo.\n"
             "Para liberar o máximo novamente, re-selecione `max` para o boss "

@@ -17,7 +17,9 @@ Regras:
 from baiaidle.settings import get_setting, set_setting
 
 # Margem de segurança: ao morrer, salva (nivel_tentado - SAFE_MARGIN)
-SAFE_MARGIN = 5
+# Valor 1 = recua apenas um nível em relação ao que matou (ex: morreu no 350,
+# próxima tentativa limitada ao 349).
+SAFE_MARGIN = 1
 
 MAX_LEVELS_KEY = "autoboss_max_levels"
 BLOCKED_LEVELS_KEY = "autoboss_blocked_levels"
