@@ -38,5 +38,7 @@ graphify-out/
 #scratch dumps
 /scratch_*
 
+# Estado local do usuário (não commitar)
 /config_user.json
 /autoboss_preset.json
+/hunts_cache.json

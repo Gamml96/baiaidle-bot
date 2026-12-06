@@ -133,6 +133,7 @@ def set_boss_difficulty(boss_key: str | int, difficulty: int | str | None) -> di
     """
     Define a dificuldade desejada para um boss (por nome ou índice).
     Se difficulty for None/'padrao'/'reset', remove a configuração específica para usar a que vier.
+    Se difficulty for 'max', limpa o bloqueio salvo do boss para permitir nova tentativa de máximo.
     """
     preset = load_autoboss_preset()
     diffs = preset.get("boss_difficulties", {})
@@ -147,6 +148,19 @@ def set_boss_difficulty(boss_key: str | int, difficulty: int | str | None) -> di
     else:
         diffs[key_str] = norm
 
+    # Re-selecionar "max" é a intenção explícita de tentar o máximo de novo:
+    # limpa o bloqueio do boss para que a próxima execução ignore o histórico.
+    # Aceita tanto nome quanto índice (resolve o índice pelo mapa salvo).
+    if norm == "max":
+        try:
+            from baiaidle.autoboss_levels import (
+                clear_boss_level,
+                resolve_boss_name,
+            )
+            clear_boss_level(resolve_boss_name(key_str))
+        except Exception:
+            pass
+
     preset["boss_difficulties"] = diffs
     save_autoboss_preset(preset)
     return preset
@@ -156,6 +170,17 @@ def set_default_boss_difficulty(difficulty: int | str | None) -> dict:
     """Define a dificuldade padrão para todos os bosses que não possuírem regra específica."""
     preset = load_autoboss_preset()
     preset["default_difficulty"] = normalize_difficulty(difficulty)
+
+    # Re-selecionar "max" como padrão global também é intenção de tentar o
+    # máximo de novo para todos os bosses. Limpa apenas os bloqueios; o
+    # histórico de níveis máximos conquistados é preservado.
+    if normalize_difficulty(difficulty) == "max":
+        try:
+            from baiaidle.settings import set_setting
+            set_setting("autoboss_blocked_levels", {})
+        except Exception:
+            pass
+
     save_autoboss_preset(preset)
     return preset
 

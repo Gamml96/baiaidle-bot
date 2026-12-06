@@ -46,6 +46,11 @@ from baiaidle.autoboss_scheduler import (
     clear_boss_difficulties,
     normalize_difficulty,
 )
+from baiaidle.autoboss_levels import (
+    get_all_level_statuses,
+    clear_boss_level,
+    resolve_boss_name,
+)
 from baiaidle.bot import GameBot
 from baiaidle.config import (
     TELEGRAM_ALLOWED_USER_ID,
@@ -289,6 +294,7 @@ class TelegramController:
             BotCommand("autoboss_on", "⏰ Ligar agendamento 00h"),
             BotCommand("autoboss_off", "🔕 Desligar agendamento 00h"),
             BotCommand("autoboss_status", "📊 Status do agendador AutoBoss"),
+            BotCommand("bosslevels", "📈 Histórico de níveis dos bosses"),
             BotCommand("treino", "🧘‍♂️ Forçar ida para Treino Online"),
             BotCommand("casa", "🏠 Forçar ida para Dummie da Casa"),
             BotCommand("guildtask", "🎯 Gerenciar tasks da Guilda"),
@@ -983,6 +989,31 @@ class TelegramController:
             self.auto_boss_instance = None
             await update.message.reply_text(f"❌ Erro ao iniciar AutoBoss:\n{e}")
 
+    def _format_boss_level_history(self) -> str:
+        """Formata o histórico de níveis máximos conquistados por boss."""
+        statuses = get_all_level_statuses()
+        if not statuses:
+            return "_Sem histórico de níveis ainda. O bot salva automaticamente ao vencer um boss._"
+
+        lines = ["📊 *Histórico de Níveis por Boss:*"]
+        for boss_name, status in statuses.items():
+            parts = []
+            if status.get("saved") is not None:
+                parts.append(f"🏆 máx {status['saved']}")
+            if status.get("blocked") is not None:
+                parts.append(f"🔒 limite {status['blocked']}")
+            lines.append(f"• `{boss_name}`: " + " · ".join(parts))
+
+        lines.append(
+            "\n🛡️ Ao morrer, o bot bloqueia o nível (margem de segurança) para "
+            "não repetir a morte.\n"
+            "O bloqueio continua ativo mesmo após vencer no nível seguro, para "
+            "o bot não tentar o máximo e morrer de novo.\n"
+            "Para liberar o máximo novamente, re-selecione `max` para o boss "
+            "(`/setbossdiff <boss> max`) ou use `/bosslevels reset`."
+        )
+        return "\n".join(lines)
+
     @authorized_only
     async def setautoboss(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not context.args:
@@ -1004,7 +1035,8 @@ class TelegramController:
                 f"• Dificuldade padrão: {def_str}\n"
                 f"• Dificuldades por boss: {diffs_str}\n\n"
                 f"Para alterar a lista de bosses:\n`/setautoboss 1,2,3` ou `/setautoboss 1:4, 2:max, 3`\n\n"
-                f"Para gerenciar dificuldades:\n`/setbossdiff`",
+                f"Para gerenciar dificuldades:\n`/setbossdiff`\n\n"
+                f"{self._format_boss_level_history()}",
                 parse_mode="Markdown"
             )
             return
@@ -1212,6 +1244,53 @@ class TelegramController:
             f"• `/stopautoboss` - Interrompe AutoBoss em andamento"
         )
         await self.reply_safe(update, text, parse_mode="Markdown")
+
+    @authorized_only
+    async def bosslevels(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Exibe ou limpa o histórico de níveis máximos e bloqueios do AutoBoss."""
+        args = context.args or []
+        if args and args[0].lower() in ["reset", "limpar", "clear"]:
+            if len(args) > 1:
+                raw_target = " ".join(args[1:])
+                target = resolve_boss_name(raw_target)
+                clear_boss_level(target)
+                await update.message.reply_text(f"✅ Histórico de nível do boss `{target}` foi limpo/resetado.")
+            else:
+                # Limpa tudo se não especificar o boss
+                from baiaidle.settings import set_setting
+                set_setting("autoboss_max_levels", {})
+                set_setting("autoboss_blocked_levels", {})
+                await update.message.reply_text("✅ Histórico completo de níveis do AutoBoss foi limpo/resetado.")
+            return
+
+        statuses = get_all_level_statuses()
+        if not statuses:
+            await update.message.reply_text(
+                "📊 *Histórico de Níveis do AutoBoss*\n\n"
+                "_Nenhum nível máximo registrado ainda._\n"
+                "O bot registra automaticamente conforme vence ou perde lutas contra os bosses.\n\n"
+                "Para limpar tudo: `/bosslevels reset`",
+                parse_mode="Markdown"
+            )
+            return
+
+        lines = ["📊 *Histórico de Níveis do AutoBoss*\n"]
+        for boss_name, status in statuses.items():
+            parts = []
+            if status.get("saved") is not None:
+                parts.append(f"🏆 Máx *{status['saved']}*")
+            if status.get("blocked") is not None:
+                parts.append(f"🔒 Limite atual: *{status['blocked']}*")
+            if not parts:
+                parts.append("_sem dados_")
+            lines.append(f"• *{boss_name}*: " + " · ".join(parts))
+
+        lines.append(
+            "\n💡 *Comandos:* \n"
+            "• `/bosslevels reset` - Limpa todo o histórico\n"
+            "• `/bosslevels reset <Nome do Boss>` - Reseta um boss específico"
+        )
+        await self.reply_safe(update, "\n".join(lines), parse_mode="Markdown")
 
     @authorized_only
     @require_bot_running
@@ -4552,6 +4631,7 @@ class TelegramController:
 • /stopautoboss - Interrompe o AutoBoss e retorna à Hunt
 • /setautoboss <ids> (ou /autoboss_preset) - Salva lista padrão permanente
 • /setbossdiff <facil|media|dificil> (ou /bossdiff) - Define a dificuldade dos bosses
+• /bosslevels - Histórico de níveis máximos e bloqueios por boss (use /bosslevels reset)
 • /autoboss_on - Ativa agendamento diário automático às 00h
 • /autoboss_off - Desativa agendamento diário às 00h
 • /autoboss_status - Exibe painel e status do agendador
@@ -4653,6 +4733,7 @@ async def main():
     application.add_handler(CommandHandler("autoboss_on", controller.autoboss_on))
     application.add_handler(CommandHandler("autoboss_off", controller.autoboss_off))
     application.add_handler(CommandHandler("autoboss_status", controller.autoboss_status))
+    application.add_handler(CommandHandler("bosslevels", controller.bosslevels))
     application.add_handler(CommandHandler("treino", controller.treino))
     application.add_handler(CommandHandler("casa", controller.casa))
     application.add_handler(CommandHandler("guildtask", controller.guildtask))

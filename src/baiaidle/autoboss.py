@@ -1,6 +1,15 @@
 import asyncio
 import json
+import re
 from dataclasses import dataclass, field
+
+from baiaidle.autoboss_levels import (
+    record_victory,
+    record_defeat,
+    resolve_target_level,
+    remember_boss_names,
+    get_blocked_level,
+)
 
 # ================================================================
 # ESTADO
@@ -8,6 +17,27 @@ from dataclasses import dataclass, field
 
 
 BOSS_UPDATE = 60  # segundos entre atualizações de boss no Telegram
+
+
+def _parse_difficulty_number(diff_value) -> int | None:
+    """
+    Extrai o número de dificuldade do texto lido do modal (.bdiff-value).
+    Retorna None quando o valor não numérico (ex: "padrão", "max", "min").
+    """
+    if diff_value is None:
+        return None
+    if isinstance(diff_value, int):
+        return diff_value
+    text = str(diff_value).strip()
+    # Remove sufixos comuns como "x", "nível", pontuação de milhar
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if not digits:
+        return None
+    try:
+        return int(digits)
+    except ValueError:
+        return None
+
 
 @dataclass
 class BossInfo:
@@ -43,6 +73,9 @@ class AutoBossState:
     )
 
     current_position: int = 0
+
+    # Último nível de dificuldade efetivamente usado no combate atual
+    last_attempted_level: int | str | None = None
 
     stop_event: asyncio.Event | None = None
 
@@ -2355,20 +2388,35 @@ async def confirm_boss_difficulty(
                             const targetNum = parseInt(strTarget, 10);
                             if (!isNaN(targetNum)) {{
                                 let current = parseInt(valEl.innerText.trim(), 10);
+
+                                // Vai ao máximo e desce até o alvo. O alvo seguro
+                                // costuma ser próximo do máximo (max - margem),
+                                // então esse é o caminho mais curto e confiável.
+                                const lastBtn = bdiff.querySelector(".bdiff-dir-last");
+                                if (lastBtn && !lastBtn.disabled) {{
+                                    lastBtn.click();
+                                    const afterLast = parseInt(valEl.innerText.trim(), 10);
+                                    if (!isNaN(afterLast)) current = afterLast;
+                                }}
+
                                 let guard = 0;
-                                while (current > targetNum && guard < 60) {{
+                                while (current > targetNum && guard < 2000) {{
                                     guard++;
                                     const prevBtn = bdiff.querySelector(".bdiff-dir-prev");
                                     if (!prevBtn || prevBtn.disabled) break;
                                     prevBtn.click();
-                                    current = parseInt(valEl.innerText.trim(), 10);
+                                    const nextVal = parseInt(valEl.innerText.trim(), 10);
+                                    if (isNaN(nextVal) || nextVal === current) break;
+                                    current = nextVal;
                                 }}
-                                while (current < targetNum && guard < 60) {{
+                                while (current < targetNum && guard < 4000) {{
                                     guard++;
                                     const nextBtn = bdiff.querySelector(".bdiff-dir-next");
                                     if (!nextBtn || nextBtn.disabled) break;
                                     nextBtn.click();
-                                    current = parseInt(valEl.innerText.trim(), 10);
+                                    const nextVal = parseInt(valEl.innerText.trim(), 10);
+                                    if (isNaN(nextVal) || nextVal === current) break;
+                                    current = nextVal;
                                 }}
                             }}
                         }}
@@ -3200,6 +3248,170 @@ async def wait_for_bossbar(
 # MONITORAR BOSS
 # ================================================================
 
+def _parse_hp_pair(hp_value) -> tuple[int, int] | None:
+    """
+    Converte "10.347/10.391" em (10347, 10391).
+    Retorna None quando não for possível interpretar.
+    """
+    if not hp_value:
+        return None
+    text = str(hp_value)
+    if "/" not in text:
+        return None
+    current_text, total_text = text.split("/", 1)
+
+    def to_int(part: str) -> int | None:
+        digits = re.sub(r"[^\d]", "", part)
+        if not digits:
+            return None
+        try:
+            return int(digits)
+        except ValueError:
+            return None
+
+    current = to_int(current_text)
+    total = to_int(total_text)
+    if current is None or total is None:
+        return None
+    return current, total
+
+
+async def get_party_hp_summary(tab) -> dict:
+    """
+    Resumo do HP da party lido de #party-list.
+    Usado para decidir vitória/derrota quando o banner não é conclusivo.
+    """
+    try:
+        from baiaidle.actions import get_party_info
+        members = await get_party_info(tab)
+    except Exception:
+        members = []
+
+    total = 0
+    dead = 0
+    alive = 0
+
+    for member in members or []:
+        pair = _parse_hp_pair(member.get("hp"))
+        if pair is None:
+            continue
+        current, _maximum = pair
+        total += 1
+        if current <= 0:
+            dead += 1
+        else:
+            alive += 1
+
+    return {
+        "members": total,
+        "dead": dead,
+        "alive": alive,
+        "all_dead": total > 0 and dead == total,
+    }
+
+
+def _classify_banner(banner_text: str, boss_name: str) -> bool | None:
+    """
+    Classifica o texto do banner em vitória (True), derrota (False) ou
+    indefinido (None). A checagem de derrota vem primeiro porque frases como
+    "Você foi derrotado por <boss>" também contêm o nome do boss.
+    """
+    text = (banner_text or "").strip().lower()
+    if not text:
+        return None
+
+    defeat_markers = (
+        "foi derrotado",
+        "foi derrotada",
+        "derrotado por",
+        "derrotada por",
+        "derrotou você",
+        "derrotou voce",
+        "derrotou a party",
+        "derrotou o grupo",
+        "você foi",
+        "voce foi",
+        "você morreu",
+        "voce morreu",
+        "morreu",
+        "morreram",
+        "party wipe",
+        "wipe",
+        "derrota!",
+        "nao conseguiu",
+        "não conseguiu",
+        "falhou",
+    )
+    if any(marker in text for marker in defeat_markers):
+        return False
+
+    victory_markers = (
+        "derrotou",
+        "derrotado",
+        "derrotada",
+        "venceu",
+        "vitória",
+        "vitoria",
+        "victory",
+        "defeated",
+        "conquistou",
+    )
+    boss = (boss_name or "").strip().lower()
+    if boss and boss in text and any(marker in text for marker in victory_markers):
+        return True
+
+    return None
+
+
+async def _detect_fight_outcome(
+    tab,
+    boss_name: str,
+    banner_timeout: float = 4.0,
+) -> bool:
+    """
+    Decide se o combate terminou em vitória (True) ou derrota (False).
+
+    1. Tira um snapshot imediato do HP da party (evita auto-revive tardio).
+    2. Relê o banner por alguns segundos: batalhas rápidas atrasam o banner.
+    3. Se o banner não decidir, usa o HP da party: party inteira morta ->
+       derrota; alguém vivo -> vitória.
+    4. Sem dados confiáveis -> derrota (conservador; evita repetir a morte).
+    """
+    first_summary = await get_party_hp_summary(tab)
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + banner_timeout
+
+    while True:
+        try:
+            banner = await get_banner(tab)
+        except Exception:
+            banner = None
+
+        classification = _classify_banner(
+            (banner or {}).get("text", ""),
+            boss_name,
+        )
+        if classification is not None:
+            return classification
+
+        if loop.time() >= deadline:
+            break
+
+        await asyncio.sleep(0.5)
+
+    second_summary = await get_party_hp_summary(tab)
+
+    # Qualquer snapshot indicando party inteira morta é derrota.
+    if first_summary.get("all_dead") or second_summary.get("all_dead"):
+        return False
+
+    if first_summary.get("members", 0) > 0 or second_summary.get("members", 0) > 0:
+        return True
+
+    return False
+
+
 async def monitor_boss(
     tab,
     stop_event,
@@ -3224,50 +3436,25 @@ async def monitor_boss(
             tab
         )
 
-        # Se a barra sumiu, avalia se vencemos ou perdemos
+        # Barra ausente: confirma que ela realmente sumiu (evita re-render
+        # momentâneo durante o combate) e então decide vitória/derrota.
         if not data or not data.get("found"):
-            # Primeiro tenta ler o banner, mas dá um pequeno delay
-            # Isso evita falsos positivos de derrota em batalhas rápidas
-            await asyncio.sleep(0.5)
-            banner = await get_banner(tab)
-            
-            banner_text = ""
-            if banner:
-                banner_text = banner.get("text", "") or ""
-            
-            normalized_banner = banner_text.lower()
-            normalized_boss = boss_name.lower()
-            
-            # Verifica se o texto de vitória padrão apareceu
-            if (
-                normalized_boss in normalized_banner
-                and (
-                    "derrotado" in normalized_banner
-                    or "defeat" in normalized_banner
-                )
-            ):
-                print(
-                    f"{boss_name} derrotado!"
-                )
-                return True
-            
-            # Se não temos certeza do banner, verifica HP da party
-            # Isso solve o problema de batalha rápida
-            try:
-                hud_data = await get_hud_data(tab)
-                party_hp = hud_data.get("party_hp_pct", 100)
-                
-                if party_hp and int(party_hp) > 10:
-                    # Party viva → provavelmente vitória
-                    print(f"{boss_name} derrotado! (confirmado por HP da party)")
+            await asyncio.sleep(0.3)
+            confirm = await get_bossbar(tab)
+
+            if confirm and confirm.get("found"):
+                data = confirm
+            else:
+                outcome = await _detect_fight_outcome(tab, boss_name)
+
+                if outcome:
+                    print(f"{boss_name} derrotado!")
                     return True
-                else:
-                    # Party com HP baixo/morta → derrota
-                    print(f"Bossbar de {boss_name} desapareceu sem mensagem clara. Party em estado crítico. Considerado como derrota.")
-                    return False
-            except Exception:
-                # Fallback conservador se não conseguir ler o HUD
-                print(f"Bossbar de {boss_name} desapareceu sem mensagem de vitória. Considerando como derrota.")
+
+                print(
+                    f"{boss_name}: derrota detectada "
+                    f"(banner/HP da party)."
+                )
                 return False
 
         state = (
@@ -3444,6 +3631,10 @@ class AutoBoss:
             boss.index: boss
             for boss in bosses
         }
+
+        # Guarda índice -> nome para permitir limpar bloqueios por índice
+        # (ex: /setbossdiff 1 max) e facilitar o histórico de níveis.
+        remember_boss_names(bosses)
 
         # Filtra os índices que estão disponíveis vs os indisponíveis/inválidos
         valid_indices = [
@@ -3775,6 +3966,23 @@ class AutoBoss:
                     except Exception:
                         target_diff = None
 
+                # Aplica o histórico de níveis: nível salvo/bloqueado entra como
+                # padrão quando o usuário não pediu explicitamente "max"/"min"/número.
+                target_diff = resolve_target_level(boss.name, target_diff)
+                if isinstance(target_diff, int):
+                    blocked = get_blocked_level(boss.name)
+                    if blocked is not None and target_diff == blocked:
+                        level_note = "(limite seguro após morte)"
+                    else:
+                        level_note = "(último nível conquistado)"
+                    await self.send_message(
+                        f"📊 *{boss.name}* — tentando no nível *{target_diff}* "
+                        f"{level_note}."
+                    )
+
+                # Zera o rastreamento do combate anterior
+                self.state.last_attempted_level = None
+
                 fight = await click_fight_button(
                     self.tab,
                     boss.name,
@@ -3815,6 +4023,14 @@ class AutoBoss:
 
                 used_diff = fight.get("difficulty")
                 diff_str = f" (Dificuldade {used_diff})" if used_diff else ""
+
+                # Registra o nível efetivamente usado para posterior salvamento
+                # em caso de vitória ou derrota. Se o combate iniciou direto
+                # (sem modal), usa o nível numérico solicitado como fallback.
+                attempted_level = _parse_difficulty_number(used_diff)
+                if attempted_level is None and isinstance(target_diff, int):
+                    attempted_level = target_diff
+                self.state.last_attempted_level = attempted_level
 
                 print(
                     f"Combate iniciado: "
@@ -3869,16 +4085,37 @@ class AutoBoss:
                 if defeated:
                     
                     self.state.results[index] = "✅"
-                    await self.send_message(
-                        f"✅ *{boss.name} derrotado!*"
-                    )
+
+                    # Registra o nível conquistado e limpa bloqueios
+                    attempted = self.state.last_attempted_level
+                    if isinstance(attempted, int):
+                        new_max = record_victory(boss.name, attempted)
+                        await self.send_message(
+                            f"✅ *{boss.name} derrotado!*\n"
+                            f"🏆 Nível máximo registrado: *{new_max}*"
+                        )
+                    else:
+                        await self.send_message(
+                            f"✅ *{boss.name} derrotado!*"
+                        )
 
                 else:
 
                     self.state.results[index] = "❌"
-                    await self.send_message(
-                        f"❌ *Você perdeu a luta contra {boss.name}!*"
-                    )
+
+                    # Registra a morte e bloqueia níveis superiores por segurança
+                    attempted = self.state.last_attempted_level
+                    if isinstance(attempted, int):
+                        safe_level = record_defeat(boss.name, attempted)
+                        await self.send_message(
+                            f"❌ *Você perdeu a luta contra {boss.name}!*\n"
+                            f"🔒 Nível {attempted} bloqueado. "
+                            f"Próxima tentativa limitada a *{safe_level}*."
+                        )
+                    else:
+                        await self.send_message(
+                            f"❌ *Você perdeu a luta contra {boss.name}!*"
+                        )
 
                 await asyncio.sleep(
                     2

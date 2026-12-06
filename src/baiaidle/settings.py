@@ -20,6 +20,9 @@ DEFAULT_SETTINGS = {
     "codex_focus_hunt": None,          # Hunt atual sendo focada pelo Codex
     "default_hunt": "Infernal Demon",  # Hunt padrão de segurança pós-treino e término do Codex
     "expedition_default_character": "",# Personagem padrão para expedições (ex: 'ED', 'MS', 'Royal Health')
+    "autoboss_max_levels": {},         # Nível máximo conquistado por boss: {"Infernal Demon": 345, "Grim Reaper": 278}
+    "autoboss_blocked_levels": {},     # Limite de segurança após morte: {"Infernal Demon": 340}
+    "autoboss_boss_names": {},         # Mapa índice -> nome do boss: {"1": "Infernal Demon"}
 }
 
 _cached_settings = None
@@ -70,3 +73,37 @@ def set_setting(key: str, value) -> dict:
     settings[key] = value
     save_settings(settings)
     return settings
+
+
+# ================================================================
+# FUNÇÕES ESPECÍFICAS PARA AUTO BOSS - NÍVEIS MÁXIMOS
+# ================================================================
+
+def get_boss_max_levels() -> dict[str, int]:
+    """Retorna o dicionário de níveis máximos conquistados por boss."""
+    return get_setting("autoboss_max_levels", {})
+
+
+def get_boss_max_level(boss_name: str) -> int | None:
+    """Retorna o nível máximo conquistado para um boss específico."""
+    max_levels = get_boss_max_levels()
+    return max_levels.get(boss_name)
+
+
+def set_boss_max_level(boss_name: str, level: int) -> dict[str, int]:
+    """Atualiza o nível máximo de um boss."""
+    max_levels = get_boss_max_levels()
+    if level > max_levels.get(boss_name, 0):
+        max_levels[boss_name] = level
+        set_setting("autoboss_max_levels", max_levels)
+    return max_levels
+
+
+def clear_boss_max_level(boss_name: str) -> bool:
+    """Limpa o nível máximo salvo de um boss."""
+    max_levels = get_boss_max_levels()
+    if boss_name in max_levels:
+        del max_levels[boss_name]
+        set_setting("autoboss_max_levels", max_levels)
+        return True
+    return False
