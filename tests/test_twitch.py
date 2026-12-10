@@ -270,11 +270,35 @@ class TestTwitchPurchaseFormatting(unittest.TestCase):
         self.assertIn("ativado", texto)
 
     def test_failure_result(self):
-        texto = twitch.format_twitch_purchase_result(
-            {"ok": False, "reason": "unavailable", "buy": "Limite atingido"}
-        )
+        texto = twitch.format_twitch_purchase_result({
+            "ok": False,
+            "reason": "unavailable",
+            "buy": "Limite atingido",
+            "notes": [{"text": "Você já comprou o máximo desta oferta hoje.", "bad": True}],
+        })
         self.assertIn("NÃO realizada", texto)
-        self.assertIn("indisponível", texto)
+        self.assertIn("Limite atingido", texto)
+        self.assertIn("Você já comprou o máximo desta oferta hoje.", texto)
+
+    def test_game_note_failure_result(self):
+        texto = twitch.format_twitch_purchase_result({
+            "ok": False,
+            "reason": "game_note",
+            "note": "Boost se compra numa caçada ou na cidade.",
+            "shop_open": True,
+        })
+        self.assertIn("Boost se compra numa caçada", texto)
+        self.assertIn("Deixei a janela da Twitch aberta", texto)
+
+    def test_timeout_result_keeps_modal_hint(self):
+        texto = twitch.format_twitch_purchase_result({
+            "ok": False,
+            "reason": "timeout",
+            "maybe_completed": True,
+            "shop_open": True,
+        })
+        self.assertIn("Confira a loja", texto)
+        self.assertIn("Se o saldo mudou", texto)
 
     def test_timeout_result(self):
         texto = twitch.format_twitch_purchase_result(
@@ -338,6 +362,52 @@ def _shop(balance, limit):
     }
 
 
+class TestClassifyPurchaseNotes(unittest.TestCase):
+    def test_boost_activated_is_success(self):
+        verdict, text = twitch.classify_purchase_notes([
+            {"text": "Itens comprados com Streaming Coin ficam presos à sua conta.", "ok": False, "bad": False},
+            {"text": "Ativado! Boost de XP +50%", "ok": True, "bad": False},
+        ])
+        self.assertTrue(verdict)
+        self.assertEqual(text, "Ativado! Boost de XP +50%")
+
+    def test_item_delivered_to_inbox_is_success(self):
+        verdict, _ = twitch.classify_purchase_notes(
+            [{"text": "Comprado! Chegou na sua Caixa de Entrada.", "ok": True, "bad": False}]
+        )
+        self.assertTrue(verdict)
+
+    def test_static_shop_notes_are_ignored(self):
+        verdict, _ = twitch.classify_purchase_notes([
+            {"text": "Itens comprados com Streaming Coin ficam presos à sua conta e chegam na Caixa de Entrada."},
+            {"text": "Boost ativa na hora da compra — compre numa caçada ou na cidade."},
+        ])
+        self.assertIsNone(verdict)
+
+    def test_recusal_is_failure(self):
+        verdict, text = twitch.classify_purchase_notes([
+            {"text": "Boost se compra numa caçada ou na cidade.", "ok": False, "bad": True},
+        ])
+        self.assertFalse(verdict)
+        self.assertIn("caçada", text)
+
+    def test_insufficient_balance_is_failure(self):
+        verdict, _ = twitch.classify_purchase_notes(["Streaming Coins insuficientes."])
+        self.assertFalse(verdict)
+
+    def test_daily_limit_is_failure(self):
+        verdict, _ = twitch.classify_purchase_notes(
+            ["Você já comprou o máximo desta oferta hoje."]
+        )
+        self.assertFalse(verdict)
+
+    def test_other_session_is_failure(self):
+        verdict, _ = twitch.classify_purchase_notes(
+            ["Outra sessão está usando esta conta."]
+        )
+        self.assertFalse(verdict)
+
+
 class TestBuyTwitchOffer(unittest.IsolatedAsyncioTestCase):
     async def test_buys_and_detects_balance_change(self):
         tab = ScriptedShopTab(_shop("450", "hoje 1/3"))
@@ -372,6 +442,68 @@ class TestBuyTwitchOffer(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["reason"], "modal")
         self.assertEqual(tab.scripts, [])
+
+
+class NotesTab(ScriptedShopTab):
+    """Tab falsa que tambem responde ao gravador de avisos da loja."""
+
+    def __init__(self, shop_after, notes):
+        super().__init__(shop_after)
+        self.notes = notes
+
+    async def execute_script(self, script):
+        if "__twNotes" in script:
+            return {
+                "result": {
+                    "result": {
+                        "value": json.dumps(
+                            {"installed": True, "notes": self.notes, "live": self.notes}
+                        )
+                    }
+                }
+            }
+        return await super().execute_script(script)
+
+
+class TestBuyTwitchOfferNotes(unittest.IsolatedAsyncioTestCase):
+    async def test_boost_activated_note_is_success(self):
+        tab = NotesTab(
+            _shop("500", "hoje 1/3"),
+            [{"text": "Ativado! Boost de XP +50%", "ok": True, "bad": False, "kind": "note"}],
+        )
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=True)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()) as close_mock:
+            result = await twitch.buy_twitch_offer(tab, "Boost de XP +50%", "50", timeout=3)
+
+        self.assertTrue(result["ok"])
+        self.assertIn("Ativado!", result["note"])
+        close_mock.assert_awaited_once()
+
+    async def test_refused_boost_keeps_modal_open(self):
+        tab = NotesTab(
+            _shop("500", "hoje 0/3"),
+            [{"text": "Boost se compra numa caçada ou na cidade.", "ok": False, "bad": True, "kind": "note"}],
+        )
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=True)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()) as close_mock:
+            result = await twitch.buy_twitch_offer(tab, "Boost de XP +50%", "50", timeout=3)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "game_note")
+        self.assertIn("caçada", result["note"])
+        close_mock.assert_not_awaited()
+
+        texto = twitch.format_twitch_purchase_result(result)
+        self.assertIn("Boost se compra numa caçada", texto)
+
+    async def test_no_note_no_change_reports_timeout(self):
+        tab = NotesTab(_shop("500", "hoje 0/3"), [])
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=True)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()):
+            result = await twitch.buy_twitch_offer(tab, "Boost de XP +50%", "50", timeout=1)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "timeout")
 
 
 if __name__ == "__main__":

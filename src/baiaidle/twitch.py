@@ -267,12 +267,15 @@ _JS_READ_SHOP = """
         return JSON.stringify({ found: false });
     }
 
-    // Abre a aba "Loja" (data-tab="loja").
+    // Abre a aba "Loja" (data-tab="loja"). Se ja estiver aberta, nao clica de
+    // novo: clicar re-renderiza a loja e apaga o aviso da compra.
     const shopTab = modal.querySelector('#twitch-tabs [data-tab="loja"]');
     if (!shopTab) {
         return JSON.stringify({ found: false });
     }
-    shopTab.click();
+    if (!shopTab.classList.contains('on')) {
+        shopTab.click();
+    }
 
     const offers = Array.from(modal.querySelectorAll('.tw-offer')).map(el => {
         const nameEl = el.querySelector('.tw-offer-name b');
@@ -328,7 +331,9 @@ _JS_ARM_PURCHASE = """
     if (!shopTab) {
         return JSON.stringify({ ok: false, reason: 'no_tab' });
     }
-    shopTab.click();
+    if (!shopTab.classList.contains('on')) {
+        shopTab.click();
+    }
 
     const findOffer = () => Array.from(modal.querySelectorAll('.tw-offer')).find(el => {
         const name = (el.querySelector('.tw-offer-name b')?.textContent || '').trim();
@@ -348,10 +353,14 @@ _JS_ARM_PURCHASE = """
 
     const buyEl = offerEl.querySelector('.tw-buy');
     if (!buyEl || buyEl.disabled) {
+        const notes = Array.from(modal.querySelectorAll('.tw-note')).map(n => (n.innerText || '')
+            .replace(/\\s+/g, ' ').trim())
+            .filter(t => t && !/carregando/i.test(t));
         return JSON.stringify({
             ok: false,
             reason: 'unavailable',
-            buy: buyEl ? (buyEl.textContent || '').trim() : ''
+            buy: buyEl ? (buyEl.textContent || '').trim() : 'sem botao Comprar',
+            notes: notes
         });
     }
 
@@ -420,6 +429,111 @@ _JS_CANCEL_PURCHASE = """
     if (confirm && !confirm.classList.contains('hidden')) {
         document.getElementById('confirm-no')?.click();
     }
+})()
+"""
+
+# O aviso do jogo ("Streaming Coins insuficientes.", "Boost se compra numa caçada
+# ou na cidade.") some em alguns segundos e some de novo quando a loja re-renderiza.
+# Este observador guarda tudo que apareceu em .tw-note e no #log-toasts.
+_JS_INSTALL_NOTE_RECORDER = """
+(() => {
+    const modal = document.getElementById('twitch-modal');
+    if (!modal) {
+        return JSON.stringify({ installed: false });
+    }
+
+    if (!Array.isArray(window.__twNotes)) {
+        window.__twNotes = [];
+
+        const seen = new WeakSet();
+        const push = (el, kind) => {
+            if (!(el instanceof Element) || seen.has(el)) {
+                return;
+            }
+            seen.add(el);
+            const text = (el.innerText || el.textContent || '')
+                .replace(/\\s+/g, ' ').trim();
+            if (!text) {
+                return;
+            }
+            window.__twNotes.push({
+                kind: kind,
+                text: text,
+                ok: el.classList.contains('ok'),
+                bad: el.classList.contains('bad'),
+                at: Date.now()
+            });
+            if (window.__twNotes.length > 120) {
+                window.__twNotes.shift();
+            }
+        };
+
+        window.__twNoteObs = new MutationObserver(records => {
+            for (const record of records) {
+                for (const node of record.addedNodes) {
+                    if (!(node instanceof Element)) {
+                        continue;
+                    }
+                    if (node.classList.contains('tw-note')) {
+                        push(node, 'note');
+                    } else if (node.classList.contains('log-toast')) {
+                        push(node, 'log');
+                    }
+                    if (node.querySelectorAll) {
+                        node.querySelectorAll('.tw-note, .log-toast').forEach(el => {
+                            push(el, el.classList.contains('tw-note') ? 'note' : 'log');
+                        });
+                    }
+                }
+            }
+        });
+
+        window.__twNoteObs.observe(modal, { childList: true, subtree: true });
+
+        // O #log-toasts e o #banner-host sao criados/destruidos pelo jogo,
+        // entao o observador fica no container #arena.
+        const arena = document.getElementById('arena') || document.body;
+        window.__twNoteObs.observe(arena, { childList: true, subtree: true });
+    }
+
+    return JSON.stringify({ installed: true });
+})()
+"""
+
+_JS_RESET_NOTE_RECORDER = """
+(() => {
+    if (Array.isArray(window.__twNotes)) {
+        window.__twNotes.length = 0;
+    }
+    return JSON.stringify({ cleared: Array.isArray(window.__twNotes) });
+})()
+"""
+
+_JS_READ_NOTES = """
+(() => {
+    const stored = Array.isArray(window.__twNotes) ? window.__twNotes.slice(-40) : [];
+    const live = Array.from(document.querySelectorAll('#twitch-modal .tw-note')).map(el => ({
+        kind: 'note',
+        text: (el.innerText || '').replace(/\\s+/g, ' ').trim(),
+        ok: el.classList.contains('ok'),
+        bad: el.classList.contains('bad')
+    })).filter(n => n.text);
+
+    return JSON.stringify({ installed: Array.isArray(window.__twNotes), notes: stored, live: live });
+})()
+"""
+
+_JS_MODAL_STATE = """
+(() => {
+    const modal = document.getElementById('twitch-modal');
+    const confirm = document.getElementById('confirm-modal');
+    return JSON.stringify({
+        shopOpen: !!modal && !modal.classList.contains('hidden'),
+        confirmOpen: !!confirm && !confirm.classList.contains('hidden'),
+        confirmText: confirm && !confirm.classList.contains('hidden')
+            ? (confirm.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 240)
+            : ''
+    });
 })()
 """
 
@@ -703,13 +817,138 @@ async def _cancel_confirm_modal(tab):
         pass
 
 
+async def _read_purchase_notes(tab) -> list[dict]:
+    """Lê os avisos da loja (gravados + ainda visíveis no DOM)."""
+    if not tab:
+        return []
+
+    try:
+        value = extract_execute_result(await tab.execute_script(_JS_READ_NOTES))
+        data = json.loads(value) if isinstance(value, str) else (
+            value if isinstance(value, dict) else {}
+        )
+    except Exception:
+        return []
+
+    out = []
+    for item in list(data.get("notes") or []) + list(data.get("live") or []):
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        if _is_static_shop_note(text):
+            continue
+        entry = {
+            "text": text,
+            "ok": bool(item.get("ok")),
+            "bad": bool(item.get("bad")),
+            "kind": str(item.get("kind") or "note"),
+        }
+        if entry not in out:
+            out.append(entry)
+
+    return out
+
+
+# Avisos fixos que a própria aba Loja mostra sempre; nunca decidem a compra.
+_STATIC_SHOP_NOTES = (
+    "Itens comprados com Streaming Coin",
+    "Boost ativa na hora da compra",
+)
+
+
+def _is_static_shop_note(text: str) -> bool:
+    low = (text or "").lower()
+    if any(marker.lower() in low for marker in _STATIC_SHOP_NOTES):
+        return True
+    return "carregando" in low
+
+
+# Textos que o jogo escreve quando a compra deu certo.
+_PURCHASE_OK_TEXTS = (
+    "ativado",
+    "chegou na sua caixa",
+    "comprado!",
+)
+
+# Textos que o jogo escreve quando recusa a compra (traducao do proprio jogo).
+_PURCHASE_BAD_TEXTS = (
+    "insuficien",
+    "já comprou o máximo",
+    "outro percentual",
+    "não está mais na loja",
+    "twitch está desligada",
+    "outra sessão está usando",
+    "ainda está carregando",
+    "foi devolvida",
+    "caçada ou na cidade",
+    "sem resposta",
+    "não foi possível concluir",
+)
+
+
+def classify_purchase_notes(entries) -> tuple[bool | None, str]:
+    """
+    Decide o resultado da compra a partir dos avisos do jogo.
+
+    Prioriza a derrota: o jogo escreve o motivo da recusa no mesmo lugar onde
+    escreve o sucesso, e um aviso de erro nunca deve virar "compra concluida".
+    Retorna (True|False|None, texto_que_decidiu).
+    """
+    good = ""
+
+    for entry in entries or []:
+        if isinstance(entry, dict):
+            text = str(entry.get("text") or "").strip()
+            ok = bool(entry.get("ok"))
+            bad = bool(entry.get("bad"))
+        else:
+            text = str(entry or "").strip()
+            ok = bad = False
+
+        if not text or _is_static_shop_note(text):
+            continue
+
+        low = text.lower()
+
+        if any(marker in low for marker in _PURCHASE_BAD_TEXTS) or bad:
+            return False, text
+
+        if not good and (ok or any(marker in low for marker in _PURCHASE_OK_TEXTS)):
+            good = text
+
+    if good:
+        return True, good
+
+    return None, ""
+
+
+async def _purchase_modal_state(tab) -> dict:
+    if not tab:
+        return {}
+    try:
+        value = extract_execute_result(await tab.execute_script(_JS_MODAL_STATE))
+        data = json.loads(value) if isinstance(value, str) else (
+            value if isinstance(value, dict) else {}
+        )
+        return data or {}
+    except Exception:
+        return {}
+
+
 async def buy_twitch_offer(tab, offer_name: str, expected_price: str,
-                           timeout: float = 25.0) -> dict:
+                           timeout: float = 30.0,
+                           screenshot_path: str | None = None) -> dict:
     """
     Compra uma oferta da Loja da Twitch.
 
     Só é chamada depois da confirmação explícita do usuário no Telegram.
-    O fluxo revalida nome/preço/limite antes de clicar em "Confirmar" no jogo.
+    O fluxo revalida nome/preço/limite antes de clicar em "Confirmar" no jogo e
+    guarda os avisos do jogo (`.tw-note`, #log-toasts) para o erro aparecer por
+    extenso no Telegram, mesmo que o aviso suma da tela em 2 segundos.
+
+    Em caso de erro o modal da Twitch fica ABERTO no jogo para inspeção.
     """
     if not tab:
         return {"ok": False, "reason": "no_tab"}
@@ -726,7 +965,16 @@ async def buy_twitch_offer(tab, offer_name: str, expected_price: str,
         "__EXPECTED_PRICE__", price_js
     )
 
+    result: dict = {"ok": False, "reason": "error", "name": offer_name}
+
     try:
+        # 0) Grava os avisos do jogo antes de qualquer clique.
+        try:
+            await tab.execute_script(_JS_INSTALL_NOTE_RECORDER)
+            await tab.execute_script(_JS_RESET_NOTE_RECORDER)
+        except Exception:
+            pass
+
         # 1) Abre a loja, localiza a oferta e arma a confirmação nativa.
         armed = {"ok": False, "reason": "error"}
         deadline = time.monotonic() + 12.0
@@ -745,7 +993,8 @@ async def buy_twitch_offer(tab, offer_name: str, expected_price: str,
                 await asyncio.sleep(0.5)
                 continue
             await _cancel_confirm_modal(tab)
-            return armed
+            result = armed
+            return result
 
         # 2) Confirma de fato. Só chega aqui após o OK do usuário.
         try:
@@ -758,9 +1007,10 @@ async def buy_twitch_offer(tab, offer_name: str, expected_price: str,
 
         if not clicked.get("ok"):
             await _cancel_confirm_modal(tab)
+            result = clicked
             return clicked
 
-        # 3) Acompanha o resultado no DOM da loja.
+        # 3) Acompanha o resultado nos avisos e no saldo da loja.
         old_balance = _parse_int_text(armed.get("oldBalance"))
         old_limit = (armed.get("oldLimit") or "").strip()
         old_sig = (
@@ -769,9 +1019,32 @@ async def buy_twitch_offer(tab, offer_name: str, expected_price: str,
             bool(armed.get("oldNoteBad")),
         )
 
+        seen_notes: list[dict] = []
         deadline = time.monotonic() + timeout
+
         while True:
             data = await _read_shop_once(tab)
+
+            for note in await _read_purchase_notes(tab):
+                if note not in seen_notes:
+                    seen_notes.append(note)
+
+            # O aviso do jogo e a fonte mais confiavel ("Ativado! ...",
+            # "Boost se compra numa caçada ou na cidade.", ...).
+            verdict, evidence = classify_purchase_notes(seen_notes)
+            if verdict is not None:
+                result = {
+                    "ok": verdict,
+                    "reason": "game_note",
+                    "name": offer_name,
+                    "note": evidence,
+                    "notes": seen_notes,
+                    "balance": data.get("balance"),
+                }
+                return result
+
+            new_balance = _parse_int_text(data.get("balance"))
+
             if data.get("found"):
                 for offer in data.get("offers") or []:
                     if (offer.get("name") or "").strip() != offer_name:
@@ -779,57 +1052,76 @@ async def buy_twitch_offer(tab, offer_name: str, expected_price: str,
 
                     note = (offer.get("note") or "").strip()
                     sig = (note, bool(offer.get("noteOk")), bool(offer.get("noteBad")))
-                    new_balance = _parse_int_text(data.get("balance"))
+                    new_limit = (offer.get("limit") or "").strip()
 
                     if note and sig != old_sig:
-                        return {
+                        result = {
                             "ok": bool(offer.get("noteOk")) and not bool(offer.get("noteBad")),
                             "reason": "note",
                             "name": offer_name,
                             "note": note,
+                            "notes": seen_notes,
                             "balance": data.get("balance"),
-                            "limit": offer.get("limit"),
+                            "limit": new_limit,
                             "price": offer.get("price"),
                         }
+                        return result
 
-                    if (old_balance is not None and new_balance is not None
-                            and new_balance < old_balance):
-                        return {
-                            "ok": True,
-                            "reason": "balance",
-                            "name": offer_name,
-                            "note": note,
-                            "balance": data.get("balance"),
-                            "limit": offer.get("limit"),
-                            "price": offer.get("price"),
-                        }
-
-                    new_limit = (offer.get("limit") or "").strip()
-                    if old_balance is None and old_limit and new_limit != old_limit:
-                        return {
+                    if new_limit and old_limit and new_limit != old_limit:
+                        result = {
                             "ok": True,
                             "reason": "limit",
                             "name": offer_name,
                             "note": note,
+                            "notes": seen_notes,
                             "balance": data.get("balance"),
-                            "limit": offer.get("limit"),
+                            "limit": new_limit,
                             "price": offer.get("price"),
                         }
+                        return result
                     break
+
+            # Sem aviso visivel: o saldo ter caido prova que a compra passou.
+            # (Subir de novo so acontece por assistências, nao decide nada.)
+            if old_balance is not None and new_balance is not None and new_balance < old_balance:
+                result = {
+                    "ok": True,
+                    "reason": "balance",
+                    "name": offer_name,
+                    "notes": seen_notes,
+                    "balance": data.get("balance"),
+                }
+                return result
 
             if time.monotonic() >= deadline:
                 break
             await asyncio.sleep(0.5)
 
-        return {
+        state = await _purchase_modal_state(tab)
+        result = {
             "ok": False,
             "reason": "timeout",
             "name": offer_name,
             "maybe_completed": True,
+            "notes": seen_notes,
+            "shop_open": bool(state.get("shopOpen")),
+            "confirm_open": bool(state.get("confirmOpen")),
+            "confirm_text": state.get("confirmText") or "",
         }
+        return result
     finally:
         await _cancel_confirm_modal(tab)
-        await close_twitch_modal(tab)
+
+        if not result.get("ok"):
+            # Mantém a janela da Twitch aberta para ver o aviso na tela.
+            if screenshot_path:
+                try:
+                    await tab.take_screenshot(screenshot_path)
+                    result["screenshot"] = screenshot_path
+                except Exception:
+                    pass
+        else:
+            await close_twitch_modal(tab)
 
 
 _PURCHASE_REASONS = {
@@ -838,11 +1130,12 @@ _PURCHASE_REASONS = {
     "no_tab_ui": "A aba da Loja não foi encontrada no jogo.",
     "not_found": "A oferta saiu da loja. Atualize e tente de novo.",
     "price_changed": "O preço da oferta mudou. Atualize a loja e confirme novamente.",
-    "unavailable": "A oferta está indisponível (limite atingido ou saldo insuficiente).",
+    "unavailable": "O botão Comprar estava bloqueado no jogo.",
     "no_confirm": "O jogo não abriu a confirmação da compra. Nada foi comprado.",
     "not_open": "A confirmação do jogo já não estava aberta. Nada foi comprado.",
     "mismatch": "A confirmação do jogo não bateu com a oferta escolhida. Nada foi comprado.",
     "error": "Erro ao falar com o jogo. Nada foi comprado.",
+    "game_note": "O jogo recusou a compra. Nada foi cobrado.",
     "timeout": "Não consegui confirmar o resultado a tempo. Confira a loja antes de tentar de novo.",
 }
 
@@ -870,12 +1163,50 @@ def format_twitch_purchase_result(result: dict | None) -> str:
 
     reason = (result.get("reason") or "error").strip()
     message = _PURCHASE_REASONS.get(reason, "Não foi possível concluir a compra.")
-    if reason == "timeout" or result.get("maybe_completed"):
-        return ("⚠️ " + message)
-    detail = (result.get("detail") or result.get("note") or result.get("body") or "").strip()
+
+    notes = []
+    for entry in result.get("notes") or []:
+        if isinstance(entry, dict):
+            text = str(entry.get("text") or "").strip()
+        else:
+            text = str(entry or "").strip()
+        if text and text not in notes and not _is_static_shop_note(text):
+            notes.append(text)
+
+    note = (result.get("note") or "").strip()
+    buy = (result.get("buy") or "").strip()
+
+    extras = [text for text in notes if text != note]
+
+    lines = ["⚠️ Compra NÃO realizada.", message]
+
+    if buy:
+        lines.append(f"Botão no jogo: {buy}")
+
+    if note:
+        lines.append(f"⚠️ Aviso do jogo: {note}")
+
+    for extra in extras[:4]:
+        lines.append(f"• {extra}")
+
+    body = (result.get("body") or result.get("confirm_text") or "").strip()
+    if body:
+        lines.append(f"Confirmação do jogo: {body}")
+
+    detail = (result.get("detail") or "").strip()
     if detail:
-        message += f" ({detail})"
-    return "⚠️ Compra NÃO realizada. " + message
+        lines.append(f"Detalhe: {detail}")
+
+    if result.get("price"):
+        lines.append(f"Preço lido no jogo: {result.get('price')} SC")
+
+    if result.get("shop_open"):
+        lines.append("👀 Deixei a janela da Twitch aberta no jogo para você ver o aviso.")
+
+    if reason == "timeout" or result.get("maybe_completed"):
+        lines.append("Se o saldo mudou, a compra aconteceu; senão nada foi cobrado.")
+
+    return "\n".join(lines)
 
 
 # ============================================================

@@ -4534,6 +4534,7 @@ class TelegramController:
         # Consome o token: um novo toque em "Confirmar" exige recarregar a loja.
         self._last_twitch_shop = {}
         self._tw_purchase_running = True
+        left_open = False
         try:
             if not self.bot.tab:
                 msg = "⚠️ Compra NÃO realizada: o bot não está com o jogo aberto."
@@ -4543,21 +4544,43 @@ class TelegramController:
                         f"🛒 Comprando *{self._md(name)}* por {self._md(price)} SC...",
                         parse_mode="Markdown",
                     )
+                shot = Path("twitch_purchase_error.png")
                 try:
                     async with self.action_lock:
                         self.bot.pause_hunt()
                         try:
-                            result = await buy_twitch_offer(self.bot.tab, name, price)
+                            result = await buy_twitch_offer(
+                                self.bot.tab, name, price, screenshot_path=str(shot)
+                            )
                         finally:
                             self.bot.resume_hunt()
                 except Exception as e:
                     result = {"ok": False, "reason": "error", "detail": str(e)}
+
                 msg = format_twitch_purchase_result(result)
+                left_open = bool(result.get("shop_open"))
+
+                if not result.get("ok") and result.get("screenshot"):
+                    try:
+                        with open(result["screenshot"], "rb") as photo:
+                            await query.message.reply_photo(
+                                photo=photo,
+                                caption="🖥️ Tela do jogo no momento da tentativa de compra",
+                            )
+                    except Exception:
+                        pass
+                    Path(result["screenshot"]).unlink(missing_ok=True)
         finally:
             self._tw_purchase_running = False
 
         if query and query.message:
             await query.message.reply_text(msg)
+
+        if left_open:
+            # A janela da Twitch foi deixada aberta no jogo de propósito:
+            # recarregar a loja aqui fecharia o aviso antes de você ver.
+            return
+
         await self.show_twitch_shop(update, context)
 
     async def show_expedicao_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
