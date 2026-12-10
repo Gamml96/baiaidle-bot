@@ -2784,5 +2784,680 @@
         "flavor": "A luz não erra o alvo"
       }
     ]
+  },
+  "monk": {
+    "voc": "monk",
+    "nodes": [
+      {
+        "id": "m_fists",
+        "name": "Iron Fists",
+        "kind": "small",
+        "tier": 0,
+        "col": 0,
+        "maxRank": 10,
+        "cost": 1,
+        "per": {
+          "atkPct": 1.5
+        }
+      },
+      {
+        "id": "m_iron",
+        "name": "Iron Body",
+        "kind": "small",
+        "tier": 0,
+        "col": 3,
+        "maxRank": 10,
+        "cost": 1,
+        "per": {
+          "hpPct": 1
+        }
+      },
+      {
+        "id": "m_focus",
+        "name": "Inner Focus",
+        "kind": "small",
+        "tier": 0,
+        "col": 6,
+        "maxRank": 10,
+        "cost": 1,
+        "per": {
+          "critChance": 0.5
+        }
+      },
+      {
+        "id": "m_flow",
+        "name": "Flow",
+        "kind": "small",
+        "tier": 1,
+        "col": 1,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_fists",
+          "m_iron"
+        ],
+        "per": {
+          "attackSpeedPct": 1.5
+        }
+      },
+      {
+        "id": "m_stone",
+        "name": "Stone Skin",
+        "kind": "small",
+        "tier": 1,
+        "col": 4,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_iron"
+        ],
+        "per": {
+          "armorFlat": 1
+        }
+      },
+      {
+        "id": "m_chi",
+        "name": "Chi Drain",
+        "kind": "small",
+        "tier": 1,
+        "col": 5,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_focus",
+          "m_iron"
+        ],
+        "per": {
+          "lifeLeech": 0.4
+        }
+      },
+      {
+        "id": "m_palm",
+        "name": "Open Palm",
+        "kind": "small",
+        "tier": 2,
+        "col": 0,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_flow"
+        ],
+        "per": {
+          "elementDmgPct": {
+            "physical": 1
+          }
+        }
+      },
+      {
+        "id": "m_balancefoot",
+        "name": "Balanced Stance",
+        "kind": "small",
+        "tier": 2,
+        "col": 2,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_flow",
+          "m_stone"
+        ],
+        "per": {
+          "defFlat": 1
+        }
+      },
+      {
+        "id": "m_pressure",
+        "name": "Pressure Points",
+        "kind": "small",
+        "tier": 2,
+        "col": 4,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_stone",
+          "m_chi"
+        ],
+        "per": {
+          "critDmg": 2
+        }
+      },
+      {
+        "id": "m_serenity",
+        "name": "Serenity",
+        "kind": "small",
+        "tier": 2,
+        "col": 6,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_chi"
+        ],
+        "per": {
+          "manaPct": 1.5
+        }
+      },
+      {
+        "id": "m_tigerstyle",
+        "name": "Tiger Style",
+        "kind": "small",
+        "tier": 3,
+        "col": 1,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_palm",
+          "m_balancefoot"
+        ],
+        "per": {
+          "atkPct": 1.5
+        }
+      },
+      {
+        "id": "m_crane",
+        "name": "Crane Style",
+        "kind": "small",
+        "tier": 3,
+        "col": 3,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_balancefoot",
+          "m_pressure"
+        ],
+        "per": {
+          "hpPct": 1
+        }
+      },
+      {
+        "id": "m_meditation",
+        "name": "Meditation",
+        "kind": "small",
+        "tier": 3,
+        "col": 5,
+        "maxRank": 10,
+        "cost": 1,
+        "requires": [
+          "m_pressure",
+          "m_serenity"
+        ],
+        "per": {
+          "hpRegenPct": 0.15
+        }
+      },
+      {
+        "id": "m_combat_mastery",
+        "name": "Iron Discipline",
+        "kind": "notable",
+        "tier": 4,
+        "col": 0,
+        "maxRank": 1,
+        "cost": 50,
+        "requires": [
+          "m_tigerstyle"
+        ],
+        "per": {
+          "atkPct": 8,
+          "armorFlat": 8
+        },
+        "flavor": "A disciplina do monge endurece corpo e golpe"
+      },
+      {
+        "id": "m_swiftstrikes",
+        "name": "Swift Strikes",
+        "kind": "small",
+        "tier": 4,
+        "col": 2,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_tigerstyle",
+          "m_crane"
+        ],
+        "per": {
+          "attackSpeedPct": 2
+        }
+      },
+      {
+        "id": "m_guard",
+        "name": "Guard",
+        "kind": "small",
+        "tier": 4,
+        "col": 4,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_crane",
+          "m_meditation"
+        ],
+        "per": {
+          "defFlat": 1.5
+        }
+      },
+      {
+        "id": "m_stillmind",
+        "name": "Still Mind",
+        "kind": "small",
+        "tier": 4,
+        "col": 6,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_meditation"
+        ],
+        "per": {
+          "mpRegenPct": 0.15
+        }
+      },
+      {
+        "id": "m_sacred",
+        "name": "Sacred Fist",
+        "kind": "small",
+        "tier": 5,
+        "col": 1,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_combat_mastery",
+          "m_swiftstrikes"
+        ],
+        "per": {
+          "elementDmgPct": {
+            "physical": 1.2
+          }
+        }
+      },
+      {
+        "id": "m_ironlungs",
+        "name": "Iron Lungs",
+        "kind": "small",
+        "tier": 5,
+        "col": 3,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_swiftstrikes",
+          "m_guard"
+        ],
+        "per": {
+          "hpPct": 1.2
+        }
+      },
+      {
+        "id": "m_guiding",
+        "name": "Guiding Presence",
+        "kind": "notable",
+        "tier": 5,
+        "col": 5,
+        "maxRank": 1,
+        "cost": 100,
+        "requires": [
+          "m_guard",
+          "m_stillmind"
+        ],
+        "per": {
+          "expPct": 5,
+          "lootPct": 5
+        },
+        "flavor": "Sua presença guia o grupo à prosperidade"
+      },
+      {
+        "id": "m_tactics",
+        "name": "Battle Tactics",
+        "kind": "small",
+        "tier": 5,
+        "col": 0,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_combat_mastery"
+        ],
+        "special": {
+          "key": "tactics",
+          "value": 1
+        },
+        "desc": "Afia a IA de combate: mira, posicionamento e reação (+100 níveis de tática por rank)"
+      },
+      {
+        "id": "m_dragonfist",
+        "name": "Dragon Fist",
+        "kind": "small",
+        "tier": 6,
+        "col": 0,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_sacred"
+        ],
+        "per": {
+          "elementDmgPct": {
+            "physical": 1.2
+          }
+        }
+      },
+      {
+        "id": "m_flurry",
+        "name": "Flurry",
+        "kind": "small",
+        "tier": 6,
+        "col": 2,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_sacred",
+          "m_ironlungs"
+        ],
+        "per": {
+          "critChance": 0.6
+        }
+      },
+      {
+        "id": "m_ward",
+        "name": "Tranquility Ward",
+        "kind": "small",
+        "tier": 6,
+        "col": 4,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_ironlungs",
+          "m_guiding"
+        ],
+        "per": {
+          "absorbPct": 0.010000000000000002
+        }
+      },
+      {
+        "id": "m_soulflow",
+        "name": "Soul Flow",
+        "kind": "small",
+        "tier": 6,
+        "col": 6,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_guiding",
+          "m_stillmind"
+        ],
+        "per": {
+          "manaLeech": 0.3
+        }
+      },
+      {
+        "id": "m_grandslam",
+        "name": "Grand Slam",
+        "kind": "notable",
+        "tier": 7,
+        "col": 1,
+        "maxRank": 1,
+        "cost": 100,
+        "requires": [
+          "m_dragonfist",
+          "m_flurry"
+        ],
+        "per": {
+          "atkPct": 6,
+          "critDmg": 12
+        },
+        "icon": {
+          "sheet": "spell",
+          "spell": "exori gran mas pug"
+        },
+        "flavor": "O punho supremo do monge ecoa em cada golpe"
+      },
+      {
+        "id": "m_innerpeace",
+        "name": "Inner Peace",
+        "kind": "small",
+        "tier": 7,
+        "col": 3,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_flurry",
+          "m_ward"
+        ],
+        "per": {
+          "hpRegenPct": 0.2
+        }
+      },
+      {
+        "id": "m_spiritguard",
+        "name": "Spirit Guard",
+        "kind": "small",
+        "tier": 7,
+        "col": 5,
+        "maxRank": 10,
+        "cost": 2,
+        "requires": [
+          "m_ward",
+          "m_soulflow"
+        ],
+        "per": {
+          "absorbPct": {
+            "holy": 0.6,
+            "death": 0.6
+          }
+        }
+      },
+      {
+        "id": "m_precision1",
+        "name": "Twin Palms I",
+        "kind": "notable",
+        "tier": 7,
+        "col": 0,
+        "maxRank": 1,
+        "cost": 100,
+        "requires": [
+          "m_dragonfist"
+        ],
+        "special": {
+          "key": "precision",
+          "value": 5
+        },
+        "desc": "5% de chance de um SEGUNDO golpe completo"
+      },
+      {
+        "id": "m_hundredfists",
+        "name": "Hundred Fists",
+        "kind": "small",
+        "tier": 8,
+        "col": 0,
+        "maxRank": 10,
+        "cost": 3,
+        "requires": [
+          "m_grandslam"
+        ],
+        "per": {
+          "attackSpeedPct": 2.5
+        }
+      },
+      {
+        "id": "m_ascendant",
+        "name": "Ascendant",
+        "kind": "small",
+        "tier": 8,
+        "col": 2,
+        "maxRank": 10,
+        "cost": 3,
+        "requires": [
+          "m_grandslam",
+          "m_innerpeace"
+        ],
+        "per": {
+          "atkPct": 2.5
+        }
+      },
+      {
+        "id": "m_sanctuary",
+        "name": "Sanctuary",
+        "kind": "notable",
+        "tier": 8,
+        "col": 4,
+        "maxRank": 1,
+        "cost": 150,
+        "requires": [
+          "m_innerpeace",
+          "m_spiritguard"
+        ],
+        "special": {
+          "key": "dodge",
+          "value": 10
+        },
+        "desc": "10% de chance de tomar 0 de dano"
+      },
+      {
+        "id": "m_zenith",
+        "name": "Zenith",
+        "kind": "small",
+        "tier": 8,
+        "col": 6,
+        "maxRank": 10,
+        "cost": 3,
+        "requires": [
+          "m_spiritguard"
+        ],
+        "per": {
+          "absorbPct": 0.015
+        }
+      },
+      {
+        "id": "m_spiritual",
+        "name": "Spiritual Outburst",
+        "kind": "notable",
+        "tier": 9,
+        "col": 1,
+        "maxRank": 1,
+        "cost": 200,
+        "requires": [
+          "m_hundredfists",
+          "m_ascendant"
+        ],
+        "per": {
+          "atkPct": 6,
+          "elementDmgPct": {
+            "physical": 6
+          }
+        },
+        "icon": {
+          "sheet": "wheel",
+          "idx": 13
+        },
+        "flavor": "A explosão espiritual do punho desperto"
+      },
+      {
+        "id": "m_harmony",
+        "name": "Harmony",
+        "kind": "small",
+        "tier": 9,
+        "col": 3,
+        "maxRank": 10,
+        "cost": 3,
+        "requires": [
+          "m_ascendant",
+          "m_sanctuary"
+        ],
+        "per": {
+          "critDmg": 3
+        }
+      },
+      {
+        "id": "m_transcend",
+        "name": "Transcendence",
+        "kind": "small",
+        "tier": 9,
+        "col": 5,
+        "maxRank": 10,
+        "cost": 3,
+        "requires": [
+          "m_sanctuary",
+          "m_zenith"
+        ],
+        "per": {
+          "hpPct": 1.5
+        }
+      },
+      {
+        "id": "m_ascetic",
+        "name": "Ascetic",
+        "kind": "notable",
+        "tier": 10,
+        "col": 2,
+        "maxRank": 1,
+        "cost": 200,
+        "requires": [
+          "m_spiritual",
+          "m_harmony"
+        ],
+        "per": {
+          "atkPct": 8,
+          "hpPct": 8
+        },
+        "icon": {
+          "sheet": "wheel",
+          "idx": 14
+        },
+        "flavor": "O desapego fortalece corpo e espírito"
+      },
+      {
+        "id": "m_enlightened",
+        "name": "Enlightened",
+        "kind": "small",
+        "tier": 10,
+        "col": 4,
+        "maxRank": 10,
+        "cost": 3,
+        "requires": [
+          "m_harmony",
+          "m_transcend"
+        ],
+        "per": {
+          "critChance": 0.8
+        }
+      },
+      {
+        "id": "m_precision2",
+        "name": "Twin Palms II",
+        "kind": "notable",
+        "tier": 10,
+        "col": 0,
+        "maxRank": 1,
+        "cost": 200,
+        "requires": [
+          "m_precision1"
+        ],
+        "special": {
+          "key": "precision",
+          "value": 5
+        },
+        "desc": "A chance do segundo golpe sobe pra 10%"
+      },
+      {
+        "id": "m_avatar_balance",
+        "name": "Avatar of Balance",
+        "kind": "notable",
+        "tier": 11,
+        "col": 3,
+        "maxRank": 1,
+        "cost": 300,
+        "requires": [
+          "m_ascetic",
+          "m_enlightened"
+        ],
+        "per": {
+          "atkPct": 10,
+          "hpPct": 8,
+          "absorbPct": 0.1
+        },
+        "special": {
+          "key": "avatar",
+          "value": 5
+        },
+        "icon": {
+          "sheet": "wheel",
+          "idx": 15
+        },
+        "desc": "5% de chance, por golpe ou magia que ACERTA, de entrar na forma avatar por 15s (crita sempre e -3% de dano recebido)",
+        "flavor": "Entre o golpe e o silêncio, você é os dois"
+      }
+    ]
   }
 }

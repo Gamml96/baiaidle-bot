@@ -1655,7 +1655,8 @@ class TelegramController:
                     "• *MS*: Dano Mágico & Crítico ➔ Avatar of Storm\n"
                     "• *Eir (ED)*: Cura & Dano Mágico ➔ Avatar of Nature\n"
                     "• *Tyr (EK)*: Defesa, Armadura & HP ➔ Avatar of Steel\n"
-                    "• *RP*: Dano à Distância & Sagrado ➔ Avatar of Light",
+                    "• *RP*: Dano à Distância & Sagrado ➔ Avatar of Light\n"
+                    "• *EM (Monk)*: Dano Físico (punho) & Crítico ➔ Avatar of Balance",
                     parse_mode="Markdown"
                 )
                 return
@@ -1732,6 +1733,7 @@ class TelegramController:
             "• *Royal Eir*: Cura & Dano Mágico ➔ Avatar of Nature (T11)",
             "• *Royal Tyr*: Defesa, Armadura & HP ➔ Avatar of Steel (T11)",
             "• *Royal Paladin (RP)*: Dano Físico/Sagrado & Double Shot ➔ Avatar of Light (T11)",
+            "• *Royal Monk (EM)*: Dano Físico (punho), Crítico & Double Shot ➔ Avatar of Balance (T11)",
             "",
             "Comandos:",
             "• `/arvore on` - Ativa alocação automática periódica",
@@ -2629,6 +2631,7 @@ class TelegramController:
                 "• *Royal Eir*: Cura & Dano Mágico ➔ Avatar of Nature",
                 "• *Royal Tyr*: Defesa, Armadura & HP ➔ Avatar of Steel",
                 "• *Royal Paladin (RP)*: Dano Físico/Sagrado & Double Shot ➔ Avatar of Light",
+                "• *Royal Monk (EM)*: Dano Físico (punho), Crítico & Double Shot ➔ Avatar of Balance",
             ])
             keyboard = [
                 [
@@ -2659,6 +2662,7 @@ class TelegramController:
                 "• *Royal Eir*: Cura & Dano Mágico ➔ Avatar of Nature",
                 "• *Royal Tyr*: Defesa, Armadura & HP ➔ Avatar of Steel",
                 "• *Royal Paladin (RP)*: Dano Físico/Sagrado & Double Shot ➔ Avatar of Light",
+                "• *Royal Monk (EM)*: Dano Físico (punho), Crítico & Double Shot ➔ Avatar of Balance",
             ]
             keyboard = [
                 [

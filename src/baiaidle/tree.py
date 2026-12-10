@@ -7,6 +7,7 @@ baseada em filas de prioridade customizadas para cada vocação:
 - Knight (Royal Tyr): Foco Defesa, Armadura, HP & Cleave + Avatar of Steel & Gift of Life
 - Druid (Royal Eir): Foco Dano, Crítico & Suporte + Avatar of Nature & Gift of Life
 - Paladin (Royal Paladin / RP): Foco Dano Físico/Sagrado, Crítico, Velocidade de Ataque, Double Shot + Avatar of Light & Divine Grenade
+- Monk (Royal Monk / EM): Foco Dano Físico (punho), Crítico, Velocidade de Ataque, Double Shot + Avatar of Balance
 """
 
 import asyncio
@@ -143,6 +144,48 @@ PALADIN_PRIORITY = [
     "Holy Ward"
 ]
 
+MONK_PRIORITY = [
+    "Avatar of Balance",
+    "Spiritual Outburst",
+    "Grand Slam",
+    "Twin Palms II",
+    "Twin Palms I",
+    "Ascetic",
+    "Iron Discipline",
+    "Sacred Fist",
+    "Dragon Fist",
+    "Hundred Fists",
+    "Swift Strikes",
+    "Tiger Style",
+    "Open Palm",
+    "Iron Fists",
+    "Flow",
+    "Inner Focus",
+    "Flurry",
+    "Pressure Points",
+    "Ascendant",
+    "Enlightened",
+    "Harmony",
+    "Guiding Presence",
+    "Iron Body",
+    "Crane Style",
+    "Iron Lungs",
+    "Transcendence",
+    "Stone Skin",
+    "Guard",
+    "Balanced Stance",
+    "Sanctuary",
+    "Spirit Guard",
+    "Tranquility Ward",
+    "Zenith",
+    "Meditation",
+    "Inner Peace",
+    "Still Mind",
+    "Serenity",
+    "Chi Drain",
+    "Soul Flow",
+    "Battle Tactics"
+]
 
 
 def get_priority_for_vocation(vocation: str = "", char_index: int | None = None) -> List[str]:
@@ -156,14 +199,18 @@ def get_priority_for_vocation(vocation: str = "", char_index: int | None = None)
         return PALADIN_PRIORITY
     if any(k in voc for k in ["sorc", "ms", "mage", "dps"]):
         return SORCERER_PRIORITY
+    if voc == "em" or any(k in voc for k in ["monk", "fist", "pugilist", "spiritualist"]):
+        return MONK_PRIORITY
 
-    # Fallback por índice da party (0: MS, 1: EK, 2: ED, 3: RP)
+    # Fallback por índice da party (0: MS, 1: EK, 2: ED, 3: RP, 4: EM)
     if char_index == 1:
         return KNIGHT_PRIORITY
     elif char_index == 2:
         return DRUID_PRIORITY
     elif char_index == 3:
         return PALADIN_PRIORITY
+    elif char_index == 4:
+        return MONK_PRIORITY
     return SORCERER_PRIORITY
 
 
@@ -460,7 +507,8 @@ async def run_auto_tree(page, force: bool = False) -> Dict[str, Any]:
             0: {json.dumps(SORCERER_PRIORITY)},
             1: {json.dumps(KNIGHT_PRIORITY)},
             2: {json.dumps(DRUID_PRIORITY)},
-            3: {json.dumps(PALADIN_PRIORITY)}
+            3: {json.dumps(PALADIN_PRIORITY)},
+            4: {json.dumps(MONK_PRIORITY)}
         }};
 
         const count = document.querySelectorAll('.tree-char').length || 3;
@@ -501,6 +549,8 @@ async def run_auto_tree(page, force: bool = False) -> Dict[str, Any]:
                 priority = priorities[3];
             }} else if (vocLower.includes('sorc') || vocLower.includes('ms') || vocLower.includes('mage')) {{
                 priority = priorities[0];
+            }} else if (vocLower.includes('monk') || vocLower.includes('fist') || vocLower.trim() === 'em') {{
+                priority = priorities[4];
             }}
 
             const allocated = [];

@@ -1,11 +1,14 @@
 import unittest
 from unittest.mock import AsyncMock, patch
+from pathlib import Path
+import json
 
 from baiaidle.tree import (
     SORCERER_PRIORITY,
     KNIGHT_PRIORITY,
     DRUID_PRIORITY,
     PALADIN_PRIORITY,
+    MONK_PRIORITY,
     get_priority_for_vocation,
     get_tree_status,
     auto_allocate_character_points,
@@ -39,6 +42,12 @@ class TestTreePriorities(unittest.TestCase):
         self.assertIn("Positional Tactics", PALADIN_PRIORITY)
         self.assertIn("Culling Shot", PALADIN_PRIORITY)
 
+        # EM capstones & fist/crit
+        self.assertIn("Avatar of Balance", MONK_PRIORITY)
+        self.assertIn("Twin Palms II", MONK_PRIORITY)
+        self.assertIn("Spiritual Outburst", MONK_PRIORITY)
+        self.assertIn("Iron Discipline", MONK_PRIORITY)
+
     def test_get_priority_for_vocation(self):
         self.assertEqual(get_priority_for_vocation("Royal MS"), SORCERER_PRIORITY)
         self.assertEqual(get_priority_for_vocation("Master Sorcerer"), SORCERER_PRIORITY)
@@ -56,6 +65,23 @@ class TestTreePriorities(unittest.TestCase):
         self.assertEqual(get_priority_for_vocation("Paladin"), PALADIN_PRIORITY)
         self.assertEqual(get_priority_for_vocation("RP"), PALADIN_PRIORITY)
         self.assertEqual(get_priority_for_vocation(char_index=3), PALADIN_PRIORITY)
+
+        self.assertEqual(get_priority_for_vocation("Royal Monk"), MONK_PRIORITY)
+        self.assertEqual(get_priority_for_vocation("Monk"), MONK_PRIORITY)
+        self.assertEqual(get_priority_for_vocation("EM"), MONK_PRIORITY)
+        self.assertEqual(get_priority_for_vocation(char_index=4), MONK_PRIORITY)
+
+    def test_monk_tree_data_matches_priority(self):
+        data_path = Path(__file__).resolve().parents[1] / "src" / "baiaidle" / "data_trees.json"
+        data = json.loads(data_path.read_text(encoding="utf-8"))
+
+        self.assertIn("monk", data)
+        monk_nodes = data["monk"]["nodes"]
+        self.assertEqual(len(monk_nodes), 40)
+
+        node_names = {node["name"] for node in monk_nodes}
+        self.assertEqual(node_names, set(MONK_PRIORITY))
+        self.assertEqual(len({node["id"] for node in monk_nodes}), len(monk_nodes))
 
 
 class TestTreeExecution(unittest.IsolatedAsyncioTestCase):
