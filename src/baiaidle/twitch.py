@@ -260,6 +260,55 @@ _JS_READ_STATUS = """
 })()
 """
 
+_JS_READ_SHOP = """
+(() => {
+    const modal = document.getElementById('twitch-modal');
+    if (!modal || modal.classList.contains('hidden')) {
+        return JSON.stringify({ found: false });
+    }
+
+    // Abre a aba "Loja" (data-tab="loja").
+    const shopTab = modal.querySelector('#twitch-tabs [data-tab="loja"]');
+    if (!shopTab) {
+        return JSON.stringify({ found: false });
+    }
+    shopTab.click();
+
+    const offers = Array.from(modal.querySelectorAll('.tw-offer')).map(el => {
+        const nameEl = el.querySelector('.tw-offer-name b');
+        const metaEl = el.querySelector('.tw-offer-name .muted');
+        const priceEl = el.querySelector('.tw-offer-price');
+        const limitEl = el.querySelector('.tw-offer-lim');
+        const buyEl = el.querySelector('.tw-buy');
+        return {
+            name: nameEl ? (nameEl.textContent || '').trim() : '',
+            meta: metaEl ? (metaEl.textContent || '').trim() : '',
+            price: priceEl ? (priceEl.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+            limit: limitEl ? (limitEl.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+            buy: buyEl ? (buyEl.textContent || '').trim() : '',
+            buyDisabled: buyEl ? !!buyEl.disabled : null
+        };
+    });
+
+    const notes = Array.from(modal.querySelectorAll('.tw-note'))
+        .map(n => (n.textContent || '').replace(/\\s+/g, ' ').trim())
+        .filter(Boolean);
+
+    const body = modal.querySelector('#twitch-modal-body');
+    const bodyText = body ? (body.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+
+    return JSON.stringify({
+        found: true,
+        balance: ((modal.querySelector('.tw-balance-n') || {}).textContent || '').trim(),
+        balanceSub: ((modal.querySelector('.tw-balance-sub') || {}).textContent || '').trim(),
+        offers: offers,
+        notes: notes,
+        empty: bodyText.includes('vazia no momento'),
+        loading: bodyText.includes('Carregando') && offers.length === 0
+    });
+})()
+"""
+
 
 async def open_twitch_modal(tab, timeout: float = 4.0) -> bool:
     """Abre o modal de Twitch do jogo e espera ele ficar visível."""
@@ -425,6 +474,90 @@ def format_twitch_status(status: dict | None) -> str:
     aside = (status.get("today_aside") or "").strip()
     if today:
         lines.append(f"Hoje: {today}" + (f" ({aside})" if aside else ""))
+
+    return "\n".join(lines)
+
+
+async def get_twitch_shop(tab, timeout: float = 12.0) -> dict:
+    """
+    Lê a aba "Loja" do modal da Twitch (somente leitura, não compra nada).
+
+    Retorna:
+      {
+        found: bool,
+        balance, balanceSub,
+        offers: [{name, meta, price, limit, buy, buyDisabled}],
+        notes: [str],
+        empty: bool,
+        loading: bool
+      }
+    """
+    if not tab:
+        return {"found": False}
+
+    if not await open_twitch_modal(tab):
+        return {"found": False}
+
+    data = {"found": False}
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            value = extract_execute_result(await tab.execute_script(_JS_READ_SHOP))
+            if isinstance(value, str):
+                data = json.loads(value)
+            elif isinstance(value, dict):
+                data = value
+        except Exception:
+            data = {"found": False}
+
+        if not data.get("found"):
+            break
+        if data.get("offers") or data.get("empty"):
+            break
+        if time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(0.5)
+
+    await close_twitch_modal(tab)
+    return data
+
+
+def format_twitch_shop(shop: dict | None) -> str:
+    """Formata a loja da Twitch para exibir no Telegram."""
+    if not shop or not shop.get("found"):
+        return "Loja da Twitch: não consegui ler a janela da Twitch no jogo."
+
+    balance = (shop.get("balance") or "").strip()
+    lines = [f"Loja da Twitch — saldo: {balance or '?'} Streaming Coin"]
+
+    offers = shop.get("offers") or []
+    if offers:
+        for offer in offers:
+            name = (offer.get("name") or "Oferta").strip()
+            meta = (offer.get("meta") or "").strip()
+            price = (offer.get("price") or "").strip()
+            limit = (offer.get("limit") or "").strip()
+
+            line = f"• {name}"
+            if meta:
+                line += f" ({meta})"
+            if price:
+                line += f" — {price} SC"
+            if limit:
+                line += f" · {limit}"
+            if offer.get("buyDisabled"):
+                line += f" · {offer.get('buy') or 'indisponível'}"
+            lines.append(line)
+    elif shop.get("empty"):
+        lines.append("A loja está vazia no momento.")
+    elif shop.get("loading"):
+        lines.append("Ainda carregando as ofertas... tente de novo em instantes.")
+    else:
+        lines.append("Nenhuma oferta disponível no momento.")
+
+    for note in (shop.get("notes") or [])[:2]:
+        if note:
+            lines.append(f"ℹ️ {note}")
 
     return "\n".join(lines)
 

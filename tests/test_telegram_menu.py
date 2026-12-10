@@ -26,7 +26,7 @@ class TestHelpCoversCommands(unittest.TestCase):
 
     def test_twitch_subcommands_are_documented(self):
         help_text = TelegramController.get_help_text(None)
-        for sub in ("/twitch start", "/twitch stop", "/twitch check"):
+        for sub in ("/twitch start", "/twitch stop", "/twitch check", "/twitch loja"):
             self.assertIn(sub, help_text)
 
 

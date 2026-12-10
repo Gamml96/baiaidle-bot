@@ -2024,6 +2024,21 @@ class TelegramController:
             await query.message.reply_text(msg)
             await self.show_twitch_menu(update, context)
 
+        elif data == "btn_twitch_shop":
+            await query.answer("Consultando a Loja da Twitch...")
+            from baiaidle.twitch import format_twitch_shop, get_twitch_shop
+            async with self.action_lock:
+                self.bot.pause_hunt()
+                try:
+                    shop = await get_twitch_shop(self.bot.tab)
+                    msg = format_twitch_shop(shop)
+                except Exception as e:
+                    msg = f"Loja da Twitch: erro ao ler a loja ({e})."
+                finally:
+                    self.bot.resume_hunt()
+            await query.message.reply_text(msg)
+            await self.show_twitch_menu(update, context)
+
         elif data == "btn_pause_toggle":
             if self.bot.is_hunt_running():
                 self.bot.pause_hunt()
@@ -3525,6 +3540,19 @@ class TelegramController:
                 f"{self._md(msg)}"
             )
             await self.reply_safe(update, texto)
+        elif sub in ("loja", "shop", "store"):
+            from baiaidle.twitch import format_twitch_shop, get_twitch_shop
+            await update.message.reply_text("Consultando a Loja da Twitch no jogo...")
+            async with self.action_lock:
+                self.bot.pause_hunt()
+                try:
+                    shop = await get_twitch_shop(self.bot.tab)
+                    texto = format_twitch_shop(shop)
+                except Exception as e:
+                    texto = f"Loja da Twitch: erro ao ler a loja ({e})."
+                finally:
+                    self.bot.resume_hunt()
+            await self.reply_safe(update, texto)
         else:
             from baiaidle.twitch import (
                 format_twitch_status,
@@ -4349,6 +4377,7 @@ class TelegramController:
             ],
             [
                 InlineKeyboardButton("🔍 Verificar Contagem Agora", callback_data="btn_twitch_check"),
+                InlineKeyboardButton("🛒 Ver Loja da Twitch", callback_data="btn_twitch_shop"),
             ],
             [
                 InlineKeyboardButton("🔄 Atualizar", callback_data="sub_twitch"),
@@ -4667,6 +4696,7 @@ class TelegramController:
 • /twitch start - Inicia o chat da Twitch (conta vinculada)
 • /twitch stop - Para o chat da Twitch
 • /twitch check - Lê agora "Sua contagem agora" no jogo
+• /twitch loja - Mostra o saldo e as ofertas da Loja da Twitch (somente leitura)
 • O verificador confere a contagem a cada 5 min e avisa quando o estado muda
 
 🌳 Progressão & Treino:

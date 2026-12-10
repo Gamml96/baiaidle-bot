@@ -187,5 +187,72 @@ class TestGetTwitchLives(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(channel, "valida")
 
 
+class TestTwitchShopFormatting(unittest.TestCase):
+    def test_shop_with_offers(self):
+        shop = {
+            "found": True,
+            "balance": "500",
+            "balanceSub": "Ganhou no total: 2.100 · Gastou no total: 1.600",
+            "offers": [
+                {"name": "Boost de XP +50%", "meta": "1 h", "price": "50",
+                 "limit": "hoje 0/3", "buy": "Comprar", "buyDisabled": False},
+                {"name": "Boost de Dano +25%", "meta": "1 h", "price": "50",
+                 "limit": "hoje 3/3", "buy": "Limite atingido", "buyDisabled": True},
+            ],
+            "notes": ["Itens comprados chegam na Caixa de Entrada."],
+        }
+        texto = twitch.format_twitch_shop(shop)
+        self.assertIn("saldo: 500 Streaming Coin", texto)
+        self.assertIn("Boost de XP +50% (1 h) — 50 SC · hoje 0/3", texto)
+        self.assertIn("Limite atingido", texto)
+        self.assertIn("Caixa de Entrada", texto)
+
+    def test_empty_shop(self):
+        texto = twitch.format_twitch_shop({"found": True, "empty": True, "offers": []})
+        self.assertIn("vazia no momento", texto)
+
+    def test_loading_shop(self):
+        texto = twitch.format_twitch_shop({"found": True, "loading": True, "offers": []})
+        self.assertIn("Ainda carregando", texto)
+
+    def test_missing_shop(self):
+        texto = twitch.format_twitch_shop({"found": False})
+        self.assertIn("não consegui ler", texto)
+
+
+class TestGetTwitchShop(unittest.IsolatedAsyncioTestCase):
+    async def test_reads_shop_payload(self):
+        payload = {
+            "found": True,
+            "balance": "500",
+            "balanceSub": "",
+            "offers": [
+                {"name": "Boost de Loot +50%", "meta": "1 h", "price": "50",
+                 "limit": "hoje 0/3", "buy": "Comprar", "buyDisabled": False},
+            ],
+            "notes": [],
+            "empty": False,
+            "loading": False,
+        }
+        tab = FakeTab(json.dumps(payload))
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=True)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()) as close_mock:
+            data = await twitch.get_twitch_shop(tab)
+
+        self.assertTrue(data["found"])
+        self.assertEqual(data["balance"], "500")
+        self.assertEqual(data["offers"][0]["name"], "Boost de Loot +50%")
+        self.assertIn('data-tab="loja"', tab.scripts[0])
+        close_mock.assert_awaited_once()
+
+    async def test_returns_not_found_when_modal_does_not_open(self):
+        tab = FakeTab("")
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=False)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()):
+            data = await twitch.get_twitch_shop(tab)
+
+        self.assertFalse(data["found"])
+
+
 if __name__ == "__main__":
     unittest.main()
