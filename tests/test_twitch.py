@@ -254,5 +254,125 @@ class TestGetTwitchShop(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(data["found"])
 
 
+class TestTwitchPurchaseFormatting(unittest.TestCase):
+    def test_success_result(self):
+        texto = twitch.format_twitch_purchase_result({
+            "ok": True,
+            "name": "Boost de XP +50%",
+            "balance": "450",
+            "limit": "hoje 1/3",
+            "note": "Boost de XP ativado!",
+        })
+        self.assertIn("Compra concluída", texto)
+        self.assertIn("Boost de XP +50%", texto)
+        self.assertIn("450 Streaming Coin", texto)
+        self.assertIn("hoje 1/3", texto)
+        self.assertIn("ativado", texto)
+
+    def test_failure_result(self):
+        texto = twitch.format_twitch_purchase_result(
+            {"ok": False, "reason": "unavailable", "buy": "Limite atingido"}
+        )
+        self.assertIn("NÃO realizada", texto)
+        self.assertIn("indisponível", texto)
+
+    def test_timeout_result(self):
+        texto = twitch.format_twitch_purchase_result(
+            {"ok": False, "reason": "timeout", "maybe_completed": True}
+        )
+        self.assertIn("Confira a loja", texto)
+
+    def test_empty_result(self):
+        self.assertIn("não realizada", twitch.format_twitch_purchase_result(None))
+
+
+class ScriptedShopTab:
+    """Tab falsa que responde arm/confirm/leitura com dados diferentes."""
+
+    def __init__(self, shop_after, arm=None):
+        self.shop_after = shop_after
+        self.arm = arm
+        self.scripts = []
+
+    async def execute_script(self, script):
+        self.scripts.append(script)
+        if "yes.click();" in script:
+            value = {"ok": True, "clicked": True}
+        elif "buyEl.click();" in script:
+            value = self.arm or {
+                "ok": True,
+                "body": "Comprar Boost de XP +50% por 50 Streaming Coin?",
+                "yesLabel": "Confirmar",
+                "oldNote": "",
+                "oldNoteOk": False,
+                "oldNoteBad": False,
+                "oldBalance": "500",
+                "oldLimit": "hoje 0/3",
+            }
+        elif "bodyText.includes" in script:
+            value = self.shop_after
+        else:
+            value = {}
+        return {"result": {"result": {"value": json.dumps(value)}}}
+
+
+def _shop(balance, limit):
+    return {
+        "found": True,
+        "balance": balance,
+        "balanceSub": "",
+        "offers": [{
+            "name": "Boost de XP +50%",
+            "meta": "1 h",
+            "price": "50",
+            "limit": limit,
+            "buy": "Comprar",
+            "buyDisabled": False,
+            "note": "",
+            "noteOk": False,
+            "noteBad": False,
+        }],
+        "notes": [],
+        "empty": False,
+        "loading": False,
+    }
+
+
+class TestBuyTwitchOffer(unittest.IsolatedAsyncioTestCase):
+    async def test_buys_and_detects_balance_change(self):
+        tab = ScriptedShopTab(_shop("450", "hoje 1/3"))
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=True)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()) as close_mock:
+            result = await twitch.buy_twitch_offer(tab, "Boost de XP +50%", "50")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["balance"], "450")
+        self.assertTrue(any("yes.click();" in s for s in tab.scripts))
+        close_mock.assert_awaited_once()
+
+    async def test_aborts_when_price_changed(self):
+        tab = ScriptedShopTab(
+            _shop("500", "hoje 0/3"),
+            arm={"ok": False, "reason": "price_changed", "price": "80"},
+        )
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=True)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()):
+            result = await twitch.buy_twitch_offer(tab, "Boost de XP +50%", "50")
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "price_changed")
+        self.assertFalse(any("yes.click();" in s for s in tab.scripts))
+
+    async def test_no_modal_means_no_purchase(self):
+        tab = ScriptedShopTab(_shop("500", "hoje 0/3"))
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=False)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()):
+            result = await twitch.buy_twitch_offer(tab, "Boost de XP +50%", "50")
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "modal")
+        self.assertEqual(tab.scripts, [])
+
+
 if __name__ == "__main__":
     unittest.main()

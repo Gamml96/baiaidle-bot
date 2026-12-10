@@ -154,6 +154,8 @@ class TelegramController:
         self.chat_id = TELEGRAM_ALLOWED_USER_ID
         self.action_lock = asyncio.Lock()
         self._last_expedition_rooms = []
+        self._last_twitch_shop = {}
+        self._tw_purchase_running = False
 
         # Vincula o envio de mensagens do GameBot ao Telegram
         self.bot.on_message = self.send_hunt_msg
@@ -2026,18 +2028,14 @@ class TelegramController:
 
         elif data == "btn_twitch_shop":
             await query.answer("Consultando a Loja da Twitch...")
-            from baiaidle.twitch import format_twitch_shop, get_twitch_shop
-            async with self.action_lock:
-                self.bot.pause_hunt()
-                try:
-                    shop = await get_twitch_shop(self.bot.tab)
-                    msg = format_twitch_shop(shop)
-                except Exception as e:
-                    msg = f"Loja da Twitch: erro ao ler a loja ({e})."
-                finally:
-                    self.bot.resume_hunt()
-            await query.message.reply_text(msg)
-            await self.show_twitch_menu(update, context)
+            await self.show_twitch_shop(update, context)
+
+        elif data.startswith("twshop_buy_"):
+            await query.answer()
+            await self.show_twitch_shop_confirm(update, context, data[len("twshop_buy_"):])
+
+        elif data.startswith("twshop_confirm_"):
+            await self.confirm_twitch_purchase(update, context, data[len("twshop_confirm_"):])
 
         elif data == "btn_pause_toggle":
             if self.bot.is_hunt_running():
@@ -4386,6 +4384,182 @@ class TelegramController:
         ]
         await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
 
+    async def _read_twitch_shop_safe(self) -> dict:
+        """Lê a Loja da Twitch com a caçada pausada. Somente leitura."""
+        from baiaidle.twitch import get_twitch_shop
+
+        if not self.bot.tab:
+            return {"found": False}
+        try:
+            async with self.action_lock:
+                self.bot.pause_hunt()
+                try:
+                    return await get_twitch_shop(self.bot.tab) or {"found": False}
+                finally:
+                    self.bot.resume_hunt()
+        except Exception:
+            return {"found": False}
+
+    @staticmethod
+    def _tw_button(text: str, limit: int = 60) -> str:
+        """Encurta o texto para caber no limite de botão do Telegram."""
+        text = (text or "").strip()
+        return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+    async def show_twitch_shop(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Monta a Loja da Twitch no Telegram (visualização; compra exige confirmação)."""
+        from baiaidle.twitch import format_twitch_shop
+
+        shop = await self._read_twitch_shop_safe()
+        self._last_twitch_shop = shop or {}
+
+        lines = [
+            "🛒 *LOJA DA TWITCH*",
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━",
+            self._md(format_twitch_shop(shop)),
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━",
+            "_Escolha um item para conferir. Nada é comprado sem o seu OK._",
+        ]
+
+        keyboard = []
+        for index, offer in enumerate((shop or {}).get("offers") or []):
+            if not isinstance(offer, dict):
+                continue
+            name = (offer.get("name") or "Oferta").strip()
+            price = (offer.get("price") or "").strip()
+            if offer.get("buyDisabled"):
+                label = f"⛔ {name} · indisponível"
+            else:
+                label = f"🛒 {name}" + (f" · {price} SC" if price else "")
+            keyboard.append([
+                InlineKeyboardButton(
+                    self._tw_button(label), callback_data=f"twshop_buy_{index}"
+                )
+            ])
+
+        keyboard.append([
+            InlineKeyboardButton("🔄 Atualizar Loja", callback_data="btn_twitch_shop"),
+        ])
+        keyboard.append([
+            InlineKeyboardButton("🔙 Painel Twitch", callback_data="sub_twitch"),
+            InlineKeyboardButton("🏠 Menu Principal", callback_data="btn_menu"),
+        ])
+        await self.show_or_edit_menu(update, "\n".join(lines), InlineKeyboardMarkup(keyboard))
+
+    async def show_twitch_shop_confirm(self, update: Update, context: ContextTypes.DEFAULT_TYPE,
+                                       token: str):
+        """Etapa 1 da compra: mostra o resumo e espera confirmação explícita."""
+        try:
+            index = int(str(token).strip())
+        except (TypeError, ValueError):
+            index = -1
+
+        offers = (self._last_twitch_shop or {}).get("offers") or []
+        if not (0 <= index < len(offers)) or not isinstance(offers[index], dict):
+            await self.show_twitch_shop(update, context)
+            return
+
+        offer = offers[index]
+        name = (offer.get("name") or "Oferta").strip()
+        meta = (offer.get("meta") or "").strip()
+        price = (offer.get("price") or "").strip()
+        limit = (offer.get("limit") or "").strip()
+        balance = ((self._last_twitch_shop or {}).get("balance") or "").strip()
+
+        lines = [
+            "🧾 *CONFIRMAR COMPRA*",
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━",
+            f"📦 *Item:* {self._md(name)}",
+        ]
+        if meta:
+            lines.append(f"⏱️ *Duração:* {self._md(meta)}")
+        if price:
+            lines.append(f"💰 *Preço:* `{self._md(price)}` Streaming Coin")
+        if balance:
+            lines.append(f"🏦 *Saldo atual:* `{self._md(balance)}` Streaming Coin")
+        if limit:
+            lines.append(f"📊 *Limite:* {self._md(limit)}")
+        lines += [
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━",
+            "_Nada foi comprado ainda. Só clique em *Confirmar compra* se quiser gastar as moedas de verdade._",
+        ]
+
+        keyboard = []
+        if offer.get("buyDisabled"):
+            keyboard.append([
+                InlineKeyboardButton("⛔ Oferta indisponível", callback_data="btn_twitch_shop"),
+            ])
+        else:
+            keyboard.append([
+                InlineKeyboardButton(
+                    "✅ Confirmar compra", callback_data=f"twshop_confirm_{index}"
+                ),
+            ])
+        keyboard.append([
+            InlineKeyboardButton("❌ Cancelar", callback_data="btn_twitch_shop"),
+        ])
+        await self.show_or_edit_menu(update, "\n".join(lines), InlineKeyboardMarkup(keyboard))
+
+    async def confirm_twitch_purchase(self, update: Update, context: ContextTypes.DEFAULT_TYPE,
+                                      token: str):
+        """Etapa 2 da compra: executa de fato, após o OK do usuário."""
+        from baiaidle.twitch import buy_twitch_offer, format_twitch_purchase_result
+
+        query = update.callback_query
+        if self._tw_purchase_running:
+            if query:
+                try:
+                    await query.answer("Já existe uma compra em andamento.", show_alert=True)
+                except Exception:
+                    pass
+            return
+
+        try:
+            index = int(str(token).strip())
+        except (TypeError, ValueError):
+            index = -1
+
+        offers = (self._last_twitch_shop or {}).get("offers") or []
+        if not (0 <= index < len(offers)) or not isinstance(offers[index], dict):
+            await self.show_twitch_shop(update, context)
+            return
+
+        offer = offers[index]
+        name = (offer.get("name") or "").strip()
+        price = (offer.get("price") or "").strip()
+        if not name or offer.get("buyDisabled"):
+            await self.show_twitch_shop(update, context)
+            return
+
+        # Consome o token: um novo toque em "Confirmar" exige recarregar a loja.
+        self._last_twitch_shop = {}
+        self._tw_purchase_running = True
+        try:
+            if not self.bot.tab:
+                msg = "⚠️ Compra NÃO realizada: o bot não está com o jogo aberto."
+            else:
+                if query and query.message:
+                    await query.message.reply_text(
+                        f"🛒 Comprando *{self._md(name)}* por {self._md(price)} SC...",
+                        parse_mode="Markdown",
+                    )
+                try:
+                    async with self.action_lock:
+                        self.bot.pause_hunt()
+                        try:
+                            result = await buy_twitch_offer(self.bot.tab, name, price)
+                        finally:
+                            self.bot.resume_hunt()
+                except Exception as e:
+                    result = {"ok": False, "reason": "error", "detail": str(e)}
+                msg = format_twitch_purchase_result(result)
+        finally:
+            self._tw_purchase_running = False
+
+        if query and query.message:
+            await query.message.reply_text(msg)
+        await self.show_twitch_shop(update, context)
+
     async def show_expedicao_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
         """Submenu: Painel e Controle da Expedição."""
         st = {}
@@ -4696,7 +4870,7 @@ class TelegramController:
 • /twitch start - Inicia o chat da Twitch (conta vinculada)
 • /twitch stop - Para o chat da Twitch
 • /twitch check - Lê agora "Sua contagem agora" no jogo
-• /twitch loja - Mostra o saldo e as ofertas da Loja da Twitch (somente leitura)
+• /twitch loja - Abre a Loja da Twitch (saldo e ofertas; compra só com confirmação)
 • O verificador confere a contagem a cada 5 min e avisa quando o estado muda
 
 🌳 Progressão & Treino:

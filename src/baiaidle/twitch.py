@@ -280,13 +280,17 @@ _JS_READ_SHOP = """
         const priceEl = el.querySelector('.tw-offer-price');
         const limitEl = el.querySelector('.tw-offer-lim');
         const buyEl = el.querySelector('.tw-buy');
+        const noteEl = el.querySelector('.tw-note');
         return {
             name: nameEl ? (nameEl.textContent || '').trim() : '',
             meta: metaEl ? (metaEl.textContent || '').trim() : '',
             price: priceEl ? (priceEl.textContent || '').replace(/\\s+/g, ' ').trim() : '',
             limit: limitEl ? (limitEl.textContent || '').replace(/\\s+/g, ' ').trim() : '',
             buy: buyEl ? (buyEl.textContent || '').trim() : '',
-            buyDisabled: buyEl ? !!buyEl.disabled : null
+            buyDisabled: buyEl ? !!buyEl.disabled : null,
+            note: noteEl ? (noteEl.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+            noteOk: noteEl ? noteEl.classList.contains('ok') : false,
+            noteBad: noteEl ? noteEl.classList.contains('bad') : false
         };
     });
 
@@ -306,6 +310,116 @@ _JS_READ_SHOP = """
         empty: bodyText.includes('vazia no momento'),
         loading: bodyText.includes('Carregando') && offers.length === 0
     });
+})()
+"""
+
+
+_JS_ARM_PURCHASE = """
+(() => {
+    const OFFER_NAME = __OFFER_NAME__;
+    const EXPECTED_PRICE = __EXPECTED_PRICE__;
+
+    const modal = document.getElementById('twitch-modal');
+    if (!modal || modal.classList.contains('hidden')) {
+        return JSON.stringify({ ok: false, reason: 'modal' });
+    }
+
+    const shopTab = modal.querySelector('#twitch-tabs [data-tab="loja"]');
+    if (!shopTab) {
+        return JSON.stringify({ ok: false, reason: 'no_tab' });
+    }
+    shopTab.click();
+
+    const findOffer = () => Array.from(modal.querySelectorAll('.tw-offer')).find(el => {
+        const name = (el.querySelector('.tw-offer-name b')?.textContent || '').trim();
+        return name === OFFER_NAME;
+    });
+
+    const offerEl = findOffer();
+    if (!offerEl) {
+        return JSON.stringify({ ok: false, reason: 'not_found' });
+    }
+
+    const price = (offerEl.querySelector('.tw-offer-price')?.textContent || '')
+        .replace(/\\s+/g, ' ').trim();
+    if (price !== EXPECTED_PRICE) {
+        return JSON.stringify({ ok: false, reason: 'price_changed', price: price });
+    }
+
+    const buyEl = offerEl.querySelector('.tw-buy');
+    if (!buyEl || buyEl.disabled) {
+        return JSON.stringify({
+            ok: false,
+            reason: 'unavailable',
+            buy: buyEl ? (buyEl.textContent || '').trim() : ''
+        });
+    }
+
+    const noteEl = offerEl.querySelector('.tw-note');
+    const oldNote = noteEl ? (noteEl.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+    const oldNoteOk = noteEl ? noteEl.classList.contains('ok') : false;
+    const oldNoteBad = noteEl ? noteEl.classList.contains('bad') : false;
+    const oldBalance = (modal.querySelector('.tw-balance-n')?.textContent || '').trim();
+    const oldLimit = (offerEl.querySelector('.tw-offer-lim')?.textContent || '')
+        .replace(/\\s+/g, ' ').trim();
+
+    buyEl.click();
+
+    const confirm = document.getElementById('confirm-modal');
+    if (!confirm || confirm.classList.contains('hidden')) {
+        return JSON.stringify({ ok: false, reason: 'no_confirm' });
+    }
+
+    const body = (document.getElementById('confirm-modal-body')?.innerText || '')
+        .replace(/\\s+/g, ' ').trim();
+    const yes = document.getElementById('confirm-yes');
+    if (!body.includes(OFFER_NAME) || !body.includes(EXPECTED_PRICE) || !yes) {
+        document.getElementById('confirm-no')?.click();
+        return JSON.stringify({ ok: false, reason: 'mismatch', body: body });
+    }
+
+    return JSON.stringify({
+        ok: true,
+        body: body,
+        yesLabel: (yes.textContent || '').trim(),
+        oldNote: oldNote,
+        oldNoteOk: oldNoteOk,
+        oldNoteBad: oldNoteBad,
+        oldBalance: oldBalance,
+        oldLimit: oldLimit
+    });
+})()
+"""
+
+_JS_CONFIRM_PURCHASE = """
+(() => {
+    const OFFER_NAME = __OFFER_NAME__;
+    const EXPECTED_PRICE = __EXPECTED_PRICE__;
+
+    const confirm = document.getElementById('confirm-modal');
+    if (!confirm || confirm.classList.contains('hidden')) {
+        return JSON.stringify({ ok: false, reason: 'not_open' });
+    }
+
+    const body = (document.getElementById('confirm-modal-body')?.innerText || '')
+        .replace(/\\s+/g, ' ').trim();
+    const yes = document.getElementById('confirm-yes');
+    if (!body.includes(OFFER_NAME) || !body.includes(EXPECTED_PRICE) || !yes) {
+        document.getElementById('confirm-no')?.click();
+        return JSON.stringify({ ok: false, reason: 'mismatch', body: body });
+    }
+
+    yes.click();
+    return JSON.stringify({ ok: true, clicked: true });
+})()
+"""
+
+_JS_CANCEL_PURCHASE = """
+(() => {
+    const confirm = document.getElementById('confirm-modal');
+    if (confirm && !confirm.classList.contains('hidden')) {
+        document.getElementById('confirm-no')?.click();
+    }
 })()
 """
 
@@ -560,6 +674,208 @@ def format_twitch_shop(shop: dict | None) -> str:
             lines.append(f"ℹ️ {note}")
 
     return "\n".join(lines)
+
+
+def _parse_int_text(text) -> int | None:
+    """Extrai um inteiro de textos como '500' ou '1.234'."""
+    digits = re.sub(r"\D", "", str(text or ""))
+    return int(digits) if digits else None
+
+
+async def _read_shop_once(tab) -> dict:
+    """Lê a loja uma vez, sem abrir/fechar o modal."""
+    try:
+        value = extract_execute_result(await tab.execute_script(_JS_READ_SHOP))
+        if isinstance(value, str):
+            return json.loads(value)
+        if isinstance(value, dict):
+            return value
+    except Exception:
+        pass
+    return {"found": False}
+
+
+async def _cancel_confirm_modal(tab):
+    """Cancela a confirmação nativa do jogo, se estiver aberta."""
+    try:
+        await tab.execute_script(_JS_CANCEL_PURCHASE)
+    except Exception:
+        pass
+
+
+async def buy_twitch_offer(tab, offer_name: str, expected_price: str,
+                           timeout: float = 25.0) -> dict:
+    """
+    Compra uma oferta da Loja da Twitch.
+
+    Só é chamada depois da confirmação explícita do usuário no Telegram.
+    O fluxo revalida nome/preço/limite antes de clicar em "Confirmar" no jogo.
+    """
+    if not tab:
+        return {"ok": False, "reason": "no_tab"}
+
+    if not await open_twitch_modal(tab):
+        return {"ok": False, "reason": "modal"}
+
+    name_js = json.dumps(offer_name or "", ensure_ascii=False)
+    price_js = json.dumps(str(expected_price or ""), ensure_ascii=False)
+    arm_script = _JS_ARM_PURCHASE.replace("__OFFER_NAME__", name_js).replace(
+        "__EXPECTED_PRICE__", price_js
+    )
+    confirm_script = _JS_CONFIRM_PURCHASE.replace("__OFFER_NAME__", name_js).replace(
+        "__EXPECTED_PRICE__", price_js
+    )
+
+    try:
+        # 1) Abre a loja, localiza a oferta e arma a confirmação nativa.
+        armed = {"ok": False, "reason": "error"}
+        deadline = time.monotonic() + 12.0
+        while True:
+            try:
+                value = extract_execute_result(await tab.execute_script(arm_script))
+                armed = json.loads(value) if isinstance(value, str) else (
+                    value if isinstance(value, dict) else {"ok": False, "reason": "error"}
+                )
+            except Exception as exc:
+                armed = {"ok": False, "reason": "error", "detail": str(exc)}
+
+            if armed.get("ok"):
+                break
+            if armed.get("reason") == "not_found" and time.monotonic() < deadline:
+                await asyncio.sleep(0.5)
+                continue
+            await _cancel_confirm_modal(tab)
+            return armed
+
+        # 2) Confirma de fato. Só chega aqui após o OK do usuário.
+        try:
+            value = extract_execute_result(await tab.execute_script(confirm_script))
+            clicked = json.loads(value) if isinstance(value, str) else (
+                value if isinstance(value, dict) else {"ok": False, "reason": "error"}
+            )
+        except Exception as exc:
+            clicked = {"ok": False, "reason": "error", "detail": str(exc)}
+
+        if not clicked.get("ok"):
+            await _cancel_confirm_modal(tab)
+            return clicked
+
+        # 3) Acompanha o resultado no DOM da loja.
+        old_balance = _parse_int_text(armed.get("oldBalance"))
+        old_limit = (armed.get("oldLimit") or "").strip()
+        old_sig = (
+            armed.get("oldNote") or "",
+            bool(armed.get("oldNoteOk")),
+            bool(armed.get("oldNoteBad")),
+        )
+
+        deadline = time.monotonic() + timeout
+        while True:
+            data = await _read_shop_once(tab)
+            if data.get("found"):
+                for offer in data.get("offers") or []:
+                    if (offer.get("name") or "").strip() != offer_name:
+                        continue
+
+                    note = (offer.get("note") or "").strip()
+                    sig = (note, bool(offer.get("noteOk")), bool(offer.get("noteBad")))
+                    new_balance = _parse_int_text(data.get("balance"))
+
+                    if note and sig != old_sig:
+                        return {
+                            "ok": bool(offer.get("noteOk")) and not bool(offer.get("noteBad")),
+                            "reason": "note",
+                            "name": offer_name,
+                            "note": note,
+                            "balance": data.get("balance"),
+                            "limit": offer.get("limit"),
+                            "price": offer.get("price"),
+                        }
+
+                    if (old_balance is not None and new_balance is not None
+                            and new_balance < old_balance):
+                        return {
+                            "ok": True,
+                            "reason": "balance",
+                            "name": offer_name,
+                            "note": note,
+                            "balance": data.get("balance"),
+                            "limit": offer.get("limit"),
+                            "price": offer.get("price"),
+                        }
+
+                    new_limit = (offer.get("limit") or "").strip()
+                    if old_balance is None and old_limit and new_limit != old_limit:
+                        return {
+                            "ok": True,
+                            "reason": "limit",
+                            "name": offer_name,
+                            "note": note,
+                            "balance": data.get("balance"),
+                            "limit": offer.get("limit"),
+                            "price": offer.get("price"),
+                        }
+                    break
+
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.5)
+
+        return {
+            "ok": False,
+            "reason": "timeout",
+            "name": offer_name,
+            "maybe_completed": True,
+        }
+    finally:
+        await _cancel_confirm_modal(tab)
+        await close_twitch_modal(tab)
+
+
+_PURCHASE_REASONS = {
+    "no_tab": "O bot não está rodando no momento.",
+    "modal": "Não consegui abrir a janela da Twitch no jogo.",
+    "no_tab_ui": "A aba da Loja não foi encontrada no jogo.",
+    "not_found": "A oferta saiu da loja. Atualize e tente de novo.",
+    "price_changed": "O preço da oferta mudou. Atualize a loja e confirme novamente.",
+    "unavailable": "A oferta está indisponível (limite atingido ou saldo insuficiente).",
+    "no_confirm": "O jogo não abriu a confirmação da compra. Nada foi comprado.",
+    "not_open": "A confirmação do jogo já não estava aberta. Nada foi comprado.",
+    "mismatch": "A confirmação do jogo não bateu com a oferta escolhida. Nada foi comprado.",
+    "error": "Erro ao falar com o jogo. Nada foi comprado.",
+    "timeout": "Não consegui confirmar o resultado a tempo. Confira a loja antes de tentar de novo.",
+}
+
+
+def format_twitch_purchase_result(result: dict | None) -> str:
+    """Formata o resultado de uma compra para o Telegram."""
+    if not result:
+        return "⚠️ Compra não realizada: sem resposta do jogo."
+
+    if result.get("ok"):
+        lines = ["✅ Compra concluída!"]
+        name = (result.get("name") or "").strip()
+        if name:
+            lines.append(f"Oferta: {name}")
+        balance = (result.get("balance") or "").strip()
+        if balance:
+            lines.append(f"Saldo agora: {balance} Streaming Coin")
+        limit = (result.get("limit") or "").strip()
+        if limit:
+            lines.append(f"Limite: {limit}")
+        note = (result.get("note") or "").strip()
+        if note:
+            lines.append(note)
+        return "\n".join(lines)
+
+    reason = (result.get("reason") or "error").strip()
+    message = _PURCHASE_REASONS.get(reason, "Não foi possível concluir a compra.")
+    if reason == "timeout" or result.get("maybe_completed"):
+        return ("⚠️ " + message)
+    detail = (result.get("detail") or result.get("note") or result.get("body") or "").strip()
+    if detail:
+        message += f" ({detail})"
+    return "⚠️ Compra NÃO realizada. " + message
 
 
 # ============================================================
