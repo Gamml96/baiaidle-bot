@@ -3185,6 +3185,243 @@ async def get_banner(
 
 
 # ================================================================
+# NOTIFICAÇÕES DO JOGO (banner / log-toast)
+# ================================================================
+#
+# O jogo avisa o fim do boss em dois lugares do DOM:
+#   - #banner-host  -> <div class="banner banner-..."><span class="banner-tx">
+#                       "Anomaly derrotado!" / "Vexclaw Boss derrotado!"
+#   - #log-toasts   -> <div class="log-toast">
+#                       "Boss derrotado!", "Exp acumulada entregue: ... (boss
+#                       derrotado).", "Party dizimada! Voltando para a cidade…"
+# Os log-toast somem em ~2,4s, então um MutationObserver guarda tudo que apareceu
+# durante o combate (window.__bbNotifs) para a decisão não depender de sorte.
+
+_JS_INSTALL_NOTIF_RECORDER = """
+(() => {
+    if (window.__bbNotifs) {
+        return JSON.stringify({ installed: true });
+    }
+
+    const list = [];
+    window.__bbNotifs = list;
+
+    const seen = new WeakSet();
+    const push = (node, kind) => {
+        if (!(node instanceof Element) || seen.has(node)) {
+            return;
+        }
+        seen.add(node);
+        const text = (node.innerText || node.textContent || '')
+            .replace(/\\s+/g, ' ').trim();
+        if (!text) {
+            return;
+        }
+        list.push({ kind: kind, text: text, at: Date.now() });
+        if (list.length > 300) {
+            list.shift();
+        }
+    };
+
+    const host = document.getElementById('arena') || document.body;
+
+    window.__bbObs = new MutationObserver(records => {
+        for (const record of records) {
+            for (const node of record.addedNodes) {
+                if (!(node instanceof Element)) {
+                    continue;
+                }
+                if (node.classList.contains('log-toast')) {
+                    push(node, 'log');
+                } else if (node.classList.contains('banner')) {
+                    push(node, 'banner');
+                }
+                if (node.querySelectorAll) {
+                    node.querySelectorAll('.log-toast, .banner').forEach(el => {
+                        push(el, el.classList.contains('banner') ? 'banner' : 'log');
+                    });
+                }
+            }
+        }
+    });
+
+    window.__bbObs.observe(host, { childList: true, subtree: true });
+
+    return JSON.stringify({ installed: true });
+})()
+"""
+
+_JS_RESET_NOTIF_RECORDER = """
+(() => {
+    if (Array.isArray(window.__bbNotifs)) {
+        window.__bbNotifs.length = 0;
+    }
+    return JSON.stringify({ cleared: Array.isArray(window.__bbNotifs) });
+})()
+"""
+
+_JS_READ_NOTIFS = """
+(() => {
+    const read = (selector) => Array.from(
+        document.querySelectorAll(selector)
+    )
+        .map(el => (el.innerText || '').replace(/\\s+/g, ' ').trim())
+        .filter(Boolean);
+
+    const stored = Array.isArray(window.__bbNotifs)
+        ? window.__bbNotifs.slice(-60)
+        : [];
+
+    return JSON.stringify({
+        installed: Array.isArray(window.__bbNotifs),
+        notifications: stored,
+        banners: read('#banner-host .banner'),
+        toasts: read('#log-toasts .log-toast')
+    });
+})()
+"""
+
+# Frases do jogo que indicam que a party perdeu.
+_NOTIF_DEFEAT_MARKERS = (
+    "foi derrotado",
+    "foi derrotada",
+    "derrotado por",
+    "derrotada por",
+    "derrotou você",
+    "derrotou voce",
+    "derrotou a party",
+    "derrotou o grupo",
+    "party dizimada",
+    "você caiu",
+    "voce caiu",
+    "party wipe",
+    "wipe",
+    "derrota!",
+    "nao conseguiu",
+    "não conseguiu",
+    "falhou",
+)
+
+# "Anomaly derrotado!", "Vexclaw Boss derrotado!", "Boss derrotado!"
+_NOTIF_KILL_RE = re.compile(r"derrotad[oa]\s*!")
+
+# "Wave 5/10 concluída!" aparece no meio da mesma luta e não decide o boss.
+_NOTIF_WAVE_RE = re.compile(r"wave\s*\d+\s*/\s*\d+", re.IGNORECASE)
+
+
+async def install_notification_recorder(tab) -> bool:
+    """
+    Liga o gravador de avisos do jogo na página.
+
+    Retorna True quando o observer está ativo (a página precisa recarregar
+    essa injeção sempre que ela é recarregada).
+    """
+    if not tab:
+        return False
+
+    try:
+        data = parse_json_result(
+            await tab.execute_script(_JS_INSTALL_NOTIF_RECORDER)
+        )
+    except Exception:
+        return False
+
+    return bool(data and data.get("installed"))
+
+
+async def reset_notification_recorder(tab):
+    """Esvazia o histórico gravado antes de começar uma nova luta."""
+    if not tab:
+        return
+
+    try:
+        await tab.execute_script(_JS_RESET_NOTIF_RECORDER)
+    except Exception:
+        pass
+
+
+async def get_game_notifications(tab) -> list[str]:
+    """
+    Lê as notificações do jogo: as gravadas durante o combate mais as que
+    ainda estão visíveis no DOM agora.
+    """
+    if not tab:
+        return []
+
+    try:
+        data = parse_json_result(
+            await tab.execute_script(_JS_READ_NOTIFS)
+        )
+    except Exception:
+        return []
+
+    if not isinstance(data, dict):
+        return []
+
+    texts = []
+
+    for item in data.get("notifications") or []:
+        if isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+        else:
+            text = str(item or "").strip()
+        if text and text not in texts:
+            texts.append(text)
+
+    for key in ("banners", "toasts"):
+        for item in data.get(key) or []:
+            text = str(item or "").strip()
+            if text and text not in texts:
+                texts.append(text)
+
+    return texts
+
+
+def _classify_notifications(
+    notifications,
+    boss_name: str,
+) -> tuple[bool | None, str]:
+    """
+    Decide vitória/derrota a partir das notificações do jogo.
+
+    Retorna (True|False|None, texto_que_decidiu). A derrota é verificada
+    primeiro porque "Você foi derrotado por <boss>" também contém o nome dele.
+    """
+    boss = (boss_name or "").strip().lower()
+
+    texts = []
+    for entry in notifications or []:
+        text = re.sub(r"\s+", " ", str(entry or "")).strip()
+        if not text:
+            continue
+        if _NOTIF_WAVE_RE.search(text):
+            continue
+        texts.append(text)
+
+    for text in texts:
+        low = text.lower()
+        if any(marker in low for marker in _NOTIF_DEFEAT_MARKERS):
+            return False, text
+
+    generic = ""
+    for text in texts:
+        low = text.lower()
+        if not _NOTIF_KILL_RE.search(low):
+            continue
+        # Prioriza a notificação que cita o boss ("Anomaly derrotado!");
+        # "Boss derrotado!" serve como reforço genérico.
+        if boss and boss in low:
+            return True, text
+        if not generic and "boss" in low:
+            generic = text
+
+    if generic:
+        return True, generic
+
+    return None, ""
+
+
+# ================================================================
 # AGUARDAR BOSSBAR
 # ================================================================
 
@@ -3367,22 +3604,49 @@ async def _detect_fight_outcome(
     tab,
     boss_name: str,
     banner_timeout: float = 4.0,
+    notifications=None,
 ) -> bool:
     """
     Decide se o combate terminou em vitória (True) ou derrota (False).
 
-    1. Tira um snapshot imediato do HP da party (evita auto-revive tardio).
-    2. Relê o banner por alguns segundos: batalhas rápidas atrasam o banner.
-    3. Se o banner não decidir, usa o HP da party: party inteira morta ->
+    1. Usa as notificações do jogo captadas durante o combate ("Boss
+        derrotado!", "Anomaly derrotado!", "Party dizimada!").
+    2. Tira um snapshot imediato do HP da party (evita auto-revive tardio).
+    3. Relê o banner e as notificações por alguns segundos: batalhas rápidas
+       atrasam o banner.
+    4. Se o banner não decidir, usa o HP da party: party inteira morta ->
        derrota; alguém vivo -> vitória.
-    4. Sem dados confiáveis -> derrota (conservador; evita repetir a morte).
+    5. Sem dados confiáveis -> derrota (conservador; evita repetir a morte).
     """
     first_summary = await get_party_hp_summary(tab)
+
+    known = list(notifications or [])
+
+    # As notificações são a fonte mais direta: é o texto que o próprio jogo
+    # mostra quando o boss cai (ou quando a party é dizimada).
+    outcome, evidence = _classify_notifications(known, boss_name)
+    if outcome is not None:
+        print(f"📣 Notificação do jogo: {evidence}")
+        return outcome
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + banner_timeout
 
     while True:
+        try:
+            fresh = await get_game_notifications(tab)
+        except Exception:
+            fresh = []
+
+        for text in fresh:
+            if text not in known:
+                known.append(text)
+
+        outcome, evidence = _classify_notifications(known, boss_name)
+        if outcome is not None:
+            print(f"📣 Notificação do jogo: {evidence}")
+            return outcome
+
         try:
             banner = await get_banner(tab)
         except Exception:
@@ -3423,6 +3687,12 @@ async def monitor_boss(
     last_state = None
     last_telegram_time = asyncio.get_running_loop().time()
 
+    # Grava tudo que o jogo avisar durante a luta (os avisos somem em ~2s).
+    await install_notification_recorder(tab)
+    await reset_notification_recorder(tab)
+
+    seen_notifications = []
+
     while True:
 
         if bot and hasattr(bot, "touch_activity"):
@@ -3436,6 +3706,13 @@ async def monitor_boss(
             tab
         )
 
+        try:
+            for text in await get_game_notifications(tab):
+                if text not in seen_notifications:
+                    seen_notifications.append(text)
+        except Exception:
+            pass
+
         # Barra ausente: confirma que ela realmente sumiu (evita re-render
         # momentâneo durante o combate) e então decide vitória/derrota.
         if not data or not data.get("found"):
@@ -3445,7 +3722,18 @@ async def monitor_boss(
             if confirm and confirm.get("found"):
                 data = confirm
             else:
-                outcome = await _detect_fight_outcome(tab, boss_name)
+                try:
+                    for text in await get_game_notifications(tab):
+                        if text not in seen_notifications:
+                            seen_notifications.append(text)
+                except Exception:
+                    pass
+
+                outcome = await _detect_fight_outcome(
+                    tab,
+                    boss_name,
+                    notifications=seen_notifications,
+                )
 
                 if outcome:
                     print(f"{boss_name} derrotado!")
@@ -3453,7 +3741,7 @@ async def monitor_boss(
 
                 print(
                     f"{boss_name}: derrota detectada "
-                    f"(banner/HP da party)."
+                    f"(notificações/banner/HP da party)."
                 )
                 return False
 
