@@ -706,9 +706,110 @@ def format_twitch_status(status: dict | None) -> str:
     return "\n".join(lines)
 
 
+def _parse_int_text(text) -> int | None:
+    """Extrai um inteiro de textos como '500' ou '1.234'."""
+    digits = re.sub(r"\D", "", str(text or ""))
+    return int(digits) if digits else None
+
+
+def parse_shop_balance(text) -> int | None:
+    """Saldo da loja como inteiro ('1.234' -> 1234, '' -> None)."""
+    return _parse_int_text(text)
+
+
+def _offer_price_int(offer) -> int | None:
+    if not isinstance(offer, dict):
+        return None
+    return _parse_int_text(offer.get("price"))
+
+
+def _limit_pairs(limit_text: str) -> list[tuple[int, int]]:
+    """Extrai os contadores de limite: 'hoje 1/3', 'total 5/10'."""
+    pairs = []
+    for used, total in re.findall(r"(\d[\d.]*)\s*/\s*(\d[\d.]*)", str(limit_text or "")):
+        used_n = _parse_int_text(used)
+        total_n = _parse_int_text(total)
+        if used_n is not None and total_n is not None:
+            pairs.append((used_n, total_n))
+    return pairs
+
+
+def offer_purchase_state(offer: dict, balance: int | None) -> dict:
+    """
+    Decide se a oferta pode ser comprada agora, com o motivo legível.
+
+    Motivos: 'ok', 'limit' (limite do dia/total atingido), 'insufficient'
+    (saldo menor que o preço) ou 'loading' (o jogo ainda carregou o extrato:
+    o botão nasce bloqueado com 'Saldo insuficiente' mesmo com saldo).
+    """
+    if not isinstance(offer, dict):
+        return {"available": False, "reason": "loading", "label": "indisponível"}
+
+    buy = str(offer.get("buy") or "").strip().lower()
+    price = _offer_price_int(offer)
+    balance = balance if isinstance(balance, int) else _parse_int_text(balance)
+    pairs = _limit_pairs(offer.get("limit"))
+
+    if "comprando" in buy:
+        return {"available": False, "reason": "loading", "label": "compra em andamento"}
+
+    for used, total in pairs:
+        if total > 0 and used >= total:
+            return {"available": False, "reason": "limit", "label": "limite atingido"}
+
+    if price is not None and balance is not None and balance < price:
+        return {"available": False, "reason": "insufficient", "label": "saldo insuficiente"}
+
+    if offer.get("buyDisabled"):
+        # Bloqueado mas o saldo paga e o limite não estourou: carga da aba.
+        if "insuficien" in buy:
+            return {"available": True, "reason": "loading", "label": "carregando"}
+        return {"available": False, "reason": "unavailable",
+                "label": offer.get("buy") or "indisponível"}
+
+    return {"available": True, "reason": "ok", "label": "disponível"}
+
+
+def _shop_is_settled(data: dict) -> bool:
+    """
+    A loja só é confiável depois que o saldo chega do servidor.
+
+    No jogo o botão Comprar nasce desabilitado com "Saldo insuficiente" enquanto
+    o extrato não carregou (rl = 0). Ler nesse instante mostra tudo indisponível.
+    """
+    if not data or not data.get("found"):
+        return False
+
+    offers = data.get("offers") or []
+    if not offers:
+        return bool(data.get("empty"))
+
+    balance = _parse_int_text(data.get("balance"))
+
+    for offer in offers:
+        buy = str(offer.get("buy") or "").strip().lower()
+        price = _offer_price_int(offer)
+
+        if "comprando" in buy:
+            return False
+
+        # Botão bloqueado por saldo, mas o saldo lido paga o preço: o jogo ainda
+        # não processou o extrato -> estado transitório.
+        if offer.get("buyDisabled") and "insuficien" in buy:
+            if balance is None:
+                return False
+            if price is not None and balance >= price:
+                return False
+
+    return True
+
+
 async def get_twitch_shop(tab, timeout: float = 12.0) -> dict:
     """
     Lê a aba "Loja" do modal da Twitch (somente leitura, não compra nada).
+
+    Espera a loja estabilizar (saldo + estado dos botões) para não reportar
+    ofertas como indisponíveis por causa da carga inicial da aba.
 
     Retorna:
       {
@@ -717,7 +818,8 @@ async def get_twitch_shop(tab, timeout: float = 12.0) -> dict:
         offers: [{name, meta, price, limit, buy, buyDisabled}],
         notes: [str],
         empty: bool,
-        loading: bool
+        loading: bool,
+        stale: bool
       }
     """
     if not tab:
@@ -726,8 +828,9 @@ async def get_twitch_shop(tab, timeout: float = 12.0) -> dict:
     if not await open_twitch_modal(tab):
         return {"found": False}
 
-    data = {"found": False}
+    data: dict = {"found": False}
     deadline = time.monotonic() + timeout
+
     while True:
         try:
             value = extract_execute_result(await tab.execute_script(_JS_READ_SHOP))
@@ -740,11 +843,17 @@ async def get_twitch_shop(tab, timeout: float = 12.0) -> dict:
 
         if not data.get("found"):
             break
-        if data.get("offers") or data.get("empty"):
+
+        if _shop_is_settled(data):
             break
+
         if time.monotonic() >= deadline:
             break
+
         await asyncio.sleep(0.5)
+
+    if data.get("found"):
+        data["stale"] = not _shop_is_settled(data)
 
     await close_twitch_modal(tab)
     return data
@@ -756,6 +865,7 @@ def format_twitch_shop(shop: dict | None) -> str:
         return "Loja da Twitch: não consegui ler a janela da Twitch no jogo."
 
     balance = (shop.get("balance") or "").strip()
+    balance_int = _parse_int_text(balance)
     lines = [f"Loja da Twitch — saldo: {balance or '?'} Streaming Coin"]
 
     offers = shop.get("offers") or []
@@ -773,8 +883,12 @@ def format_twitch_shop(shop: dict | None) -> str:
                 line += f" — {price} SC"
             if limit:
                 line += f" · {limit}"
-            if offer.get("buyDisabled"):
-                line += f" · {offer.get('buy') or 'indisponível'}"
+
+            state = offer_purchase_state(offer, balance_int)
+            if not state["available"]:
+                # Mantém o texto original do botão do jogo ("Limite atingido").
+                label = (offer.get("buy") or "").strip() or state["label"]
+                line += f" · ⛔ {label}"
             lines.append(line)
     elif shop.get("empty"):
         lines.append("A loja está vazia no momento.")
@@ -787,13 +901,13 @@ def format_twitch_shop(shop: dict | None) -> str:
         if note:
             lines.append(f"ℹ️ {note}")
 
+    if shop.get("stale"):
+        lines.append(
+            "⚠️ A loja ainda estava carregando quando eu li. Toque em Atualizar "
+            "antes de decidir — o botão pode estar bloqueado só pela carga."
+        )
+
     return "\n".join(lines)
-
-
-def _parse_int_text(text) -> int | None:
-    """Extrai um inteiro de textos como '500' ou '1.234'."""
-    digits = re.sub(r"\D", "", str(text or ""))
-    return int(digits) if digits else None
 
 
 async def _read_shop_once(tab) -> dict:

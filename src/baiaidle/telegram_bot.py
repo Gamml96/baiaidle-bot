@@ -4408,7 +4408,11 @@ class TelegramController:
 
     async def show_twitch_shop(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
         """Monta a Loja da Twitch no Telegram (visualização; compra exige confirmação)."""
-        from baiaidle.twitch import format_twitch_shop
+        from baiaidle.twitch import (
+            format_twitch_shop,
+            offer_purchase_state as twitch_offer_purchase_state,
+            parse_shop_balance,
+        )
 
         shop = await self._read_twitch_shop_safe()
         self._last_twitch_shop = shop or {}
@@ -4421,16 +4425,25 @@ class TelegramController:
             "_Escolha um item para conferir. Nada é comprado sem o seu OK._",
         ]
 
+        balance = parse_shop_balance((shop or {}).get("balance"))
+
         keyboard = []
         for index, offer in enumerate((shop or {}).get("offers") or []):
             if not isinstance(offer, dict):
                 continue
+
             name = (offer.get("name") or "Oferta").strip()
             price = (offer.get("price") or "").strip()
-            if offer.get("buyDisabled"):
-                label = f"⛔ {name} · indisponível"
-            else:
+            state = twitch_offer_purchase_state(offer, balance)
+            offer["state"] = state
+
+            if state["available"]:
                 label = f"🛒 {name}" + (f" · {price} SC" if price else "")
+                if state["reason"] == "loading":
+                    label += " · conferir"
+            else:
+                label = f"⛔ {name} · {state['label']}"
+
             keyboard.append([
                 InlineKeyboardButton(
                     self._tw_button(label), callback_data=f"twshop_buy_{index}"
@@ -4449,6 +4462,11 @@ class TelegramController:
     async def show_twitch_shop_confirm(self, update: Update, context: ContextTypes.DEFAULT_TYPE,
                                        token: str):
         """Etapa 1 da compra: mostra o resumo e espera confirmação explícita."""
+        from baiaidle.twitch import (
+            offer_purchase_state as twitch_offer_purchase_state,
+            parse_shop_balance,
+        )
+
         try:
             index = int(str(token).strip())
         except (TypeError, ValueError):
@@ -4484,10 +4502,19 @@ class TelegramController:
             "_Nada foi comprado ainda. Só clique em *Confirmar compra* se quiser gastar as moedas de verdade._",
         ]
 
+        state = twitch_offer_purchase_state(offer, parse_shop_balance(balance))
+
         keyboard = []
-        if offer.get("buyDisabled"):
+        if not state["available"]:
+            reason_text = {
+                "limit": "limite do dia/total atingido para esta oferta.",
+                "insufficient": "saldo menor que o preço da oferta.",
+                "loading": "a loja ainda estava carregando quando você tocou aqui.",
+                "unavailable": "o botão Comprar está bloqueado no jogo.",
+            }.get(state["reason"], "oferta indisponível.")
+            lines.insert(1, f"⛔ *Não dá para comprar agora:* {reason_text}")
             keyboard.append([
-                InlineKeyboardButton("⛔ Oferta indisponível", callback_data="btn_twitch_shop"),
+                InlineKeyboardButton("⛔ Indisponível", callback_data="btn_twitch_shop"),
             ])
         else:
             keyboard.append([
@@ -4496,6 +4523,7 @@ class TelegramController:
                 ),
             ])
         keyboard.append([
+            InlineKeyboardButton("🔄 Atualizar Loja", callback_data="btn_twitch_shop"),
             InlineKeyboardButton("❌ Cancelar", callback_data="btn_twitch_shop"),
         ])
         await self.show_or_edit_menu(update, "\n".join(lines), InlineKeyboardMarkup(keyboard))
@@ -4527,7 +4555,13 @@ class TelegramController:
         offer = offers[index]
         name = (offer.get("name") or "").strip()
         price = (offer.get("price") or "").strip()
-        if not name or offer.get("buyDisabled"):
+
+        from baiaidle.twitch import offer_purchase_state
+
+        state = offer_purchase_state(
+            offer, (self._last_twitch_shop or {}).get("balance")
+        )
+        if not name or not state["available"]:
             await self.show_twitch_shop(update, context)
             return
 

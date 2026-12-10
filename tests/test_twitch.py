@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -252,6 +253,117 @@ class TestGetTwitchShop(unittest.IsolatedAsyncioTestCase):
             data = await twitch.get_twitch_shop(tab)
 
         self.assertFalse(data["found"])
+
+
+class TestOfferPurchaseState(unittest.TestCase):
+    def test_available_offer(self):
+        state = twitch.offer_purchase_state(
+            {"price": "50", "limit": "hoje 0/3", "buy": "Comprar", "buyDisabled": False},
+            450,
+        )
+        self.assertTrue(state["available"])
+        self.assertEqual(state["reason"], "ok")
+
+    def test_daily_limit_blocks(self):
+        state = twitch.offer_purchase_state(
+            {"price": "50", "limit": "hoje 3/3", "buy": "Limite atingido", "buyDisabled": True},
+            450,
+        )
+        self.assertFalse(state["available"])
+        self.assertEqual(state["reason"], "limit")
+
+    def test_low_balance_blocks(self):
+        state = twitch.offer_purchase_state(
+            {"price": "50", "limit": "hoje 0/3", "buy": "Comprar", "buyDisabled": False},
+            20,
+        )
+        self.assertFalse(state["available"])
+        self.assertEqual(state["reason"], "insufficient")
+
+    def test_disabled_for_balance_with_enough_balance_is_loading(self):
+        # O jogo bloqueia o botao com "Saldo insuficiente" enquanto rl = 0.
+        state = twitch.offer_purchase_state(
+            {"price": "50", "limit": "hoje 0/3", "buy": "Saldo insuficiente", "buyDisabled": True},
+            500,
+        )
+        self.assertTrue(state["available"])
+        self.assertEqual(state["reason"], "loading")
+
+    def test_dotted_balance_parses(self):
+        state = twitch.offer_purchase_state(
+            {"price": "1.500", "limit": "", "buy": "Comprar", "buyDisabled": False},
+            "1.600",
+        )
+        self.assertTrue(state["available"])
+
+
+class TestShopSettled(unittest.TestCase):
+    def test_settled_when_buttons_are_free(self):
+        self.assertTrue(twitch._shop_is_settled({
+            "found": True,
+            "balance": "500",
+            "offers": [
+                {"price": "50", "limit": "hoje 0/3", "buy": "Comprar", "buyDisabled": False},
+            ],
+        }))
+
+    def test_not_settled_when_offer_blocked_without_balance(self):
+        self.assertFalse(twitch._shop_is_settled({
+            "found": True,
+            "balance": "",
+            "offers": [
+                {"price": "50", "limit": "hoje 0/3", "buy": "Saldo insuficiente", "buyDisabled": True},
+            ],
+        }))
+
+    def test_not_settled_when_blocked_by_balance_but_balance_pays(self):
+        self.assertFalse(twitch._shop_is_settled({
+            "found": True,
+            "balance": "500",
+            "offers": [
+                {"price": "50", "limit": "hoje 0/3", "buy": "Saldo insuficiente", "buyDisabled": True},
+            ],
+        }))
+
+    def test_limit_blocked_counts_as_settled(self):
+        self.assertTrue(twitch._shop_is_settled({
+            "found": True,
+            "balance": "500",
+            "offers": [
+                {"price": "50", "limit": "hoje 3/3", "buy": "Limite atingido", "buyDisabled": True},
+            ],
+        }))
+
+    def test_empty_shop_counts_as_settled(self):
+        self.assertTrue(twitch._shop_is_settled({"found": True, "offers": [], "empty": True}))
+
+    def test_get_twitch_shop_marks_stale_read(self):
+        class BlockedTab:
+            def __init__(self):
+                self.calls = 0
+
+            async def execute_script(self, script):
+                self.calls += 1
+                payload = {
+                    "found": True,
+                    "balance": "",
+                    "offers": [
+                        {"name": "Boost de XP +50%", "meta": "1 h", "price": "50",
+                         "limit": "hoje 0/3", "buy": "Saldo insuficiente", "buyDisabled": True},
+                    ],
+                    "notes": [],
+                    "empty": False,
+                    "loading": False,
+                }
+                return {"result": {"result": {"value": json.dumps(payload)}}}
+
+        tab = BlockedTab()
+        with patch.object(twitch, "open_twitch_modal", AsyncMock(return_value=True)), \
+             patch.object(twitch, "close_twitch_modal", AsyncMock()):
+            data = asyncio.run(twitch.get_twitch_shop(tab, timeout=1.5))
+
+        self.assertTrue(data["stale"])
+        self.assertGreater(tab.calls, 1)
 
 
 class TestTwitchPurchaseFormatting(unittest.TestCase):
