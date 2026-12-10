@@ -3281,7 +3281,8 @@ _JS_READ_NOTIFS = """
 })()
 """
 
-# Frases do jogo que indicam que a party perdeu.
+# Derrota: "Você foi derrotado por Anomaly", "Party dizimada! ...",
+# "Você caiu para Anomaly", "Anomaly derrotou a party".
 _NOTIF_DEFEAT_MARKERS = (
     "foi derrotado",
     "foi derrotada",
@@ -3292,18 +3293,24 @@ _NOTIF_DEFEAT_MARKERS = (
     "derrotou a party",
     "derrotou o grupo",
     "party dizimada",
+    "dizimada",
+    "party wipe",
     "você caiu",
     "voce caiu",
-    "party wipe",
-    "wipe",
+    "caiu para",
     "derrota!",
-    "nao conseguiu",
-    "não conseguiu",
-    "falhou",
 )
 
-# "Anomaly derrotado!", "Vexclaw Boss derrotado!", "Boss derrotado!"
+# Vitória: "Anomaly derrotado!", "Vexclaw Boss derrotado!", "Boss derrotado!"
 _NOTIF_KILL_RE = re.compile(r"derrotad[oa]\s*!")
+
+# "Exp acumulada entregue: 449.763 (boss derrotado)." -> o boss caiu.
+_NOTIF_KILL_DELIVERED_RE = re.compile(r"\(\s*boss\s+derrotad[oa]\s*\)")
+
+# Fraze que parece vitória mas é a party que perdeu ("Você foi derrotado por X").
+_NOTIF_SELF_DEFEAT_RE = re.compile(
+    r"(foi\s+derrotad[oa]|derrotad[oa]\s+por|derrotou\s+(você|voce|a\s+party|o\s+grupo))"
+)
 
 # "Wave 5/10 concluída!" aparece no meio da mesma luta e não decide o boss.
 _NOTIF_WAVE_RE = re.compile(r"wave\s*\d+\s*/\s*\d+", re.IGNORECASE)
@@ -3384,39 +3391,64 @@ def _classify_notifications(
     """
     Decide vitória/derrota a partir das notificações do jogo.
 
-    Retorna (True|False|None, texto_que_decidiu). A derrota é verificada
-    primeiro porque "Você foi derrotado por <boss>" também contém o nome dele.
+    Regras (exatamente como o jogo escreve):
+      • "Anomaly derrotado!" / "Vexclaw Boss derrotado!" / "Boss derrotado!"
+        -> VITÓRIA.
+      • "Exp acumulada entregue: 449.763 (boss derrotado)." -> VITÓRIA.
+      • "Você foi derrotado por Anomaly" / "Party dizimada!" / "Você caiu para X"
+        -> DERROTA. Mesmo contendo a palavra "derrotado", quem perdeu foi a party.
+
+    Retorna (True|False|None, texto_que_decidiu).
     """
     boss = (boss_name or "").strip().lower()
 
-    texts = []
+    kill_named = ""
+    kill_any = ""
+    defeat = ""
+
     for entry in notifications or []:
         text = re.sub(r"\s+", " ", str(entry or "")).strip()
         if not text:
             continue
+
+        # Avisos de wave ("Wave 5/10 concluída!") não decidem o boss.
         if _NOTIF_WAVE_RE.search(text):
             continue
-        texts.append(text)
 
-    for text in texts:
         low = text.lower()
-        if any(marker in low for marker in _NOTIF_DEFEAT_MARKERS):
-            return False, text
 
-    generic = ""
-    for text in texts:
-        low = text.lower()
-        if not _NOTIF_KILL_RE.search(low):
-            continue
-        # Prioriza a notificação que cita o boss ("Anomaly derrotado!");
-        # "Boss derrotado!" serve como reforço genérico.
-        if boss and boss in low:
-            return True, text
-        if not generic and "boss" in low:
-            generic = text
+        is_kill = bool(_NOTIF_KILL_DELIVERED_RE.search(low)) or bool(
+            _NOTIF_KILL_RE.search(low)
+        )
+        is_defeat = (
+            any(marker in low for marker in _NOTIF_DEFEAT_MARKERS)
+            or bool(_NOTIF_SELF_DEFEAT_RE.search(low))
+        )
 
-    if generic:
-        return True, generic
+        if is_kill:
+            # "Anomaly derrotou você!" tem "derrotou" e não "derrotado!": se entrou
+            # aqui por causa do nome, a guarda acima já marcou como derrota.
+            if is_defeat or not ((boss and boss in low) or "boss" in low):
+                is_kill = False
+
+        if is_kill and not kill_any:
+            kill_any = text
+
+        if is_kill and boss and boss in low and not kill_named:
+            kill_named = text
+
+        if is_defeat and not defeat:
+            defeat = text
+
+    # O boss caiu: é vitória, mesmo que a party também tenha morrido no mesmo ciclo.
+    if kill_named:
+        return True, kill_named
+
+    if kill_any:
+        return True, kill_any
+
+    if defeat:
+        return False, defeat
 
     return None, ""
 

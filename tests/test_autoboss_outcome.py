@@ -73,6 +73,53 @@ class TestClassifyNotifications(unittest.TestCase):
         self.assertTrue(outcome)
         self.assertIn("Anomaly derrotado!", evidence)
 
+    def test_you_were_defeated_by_boss_is_defeat(self):
+        # Contem "derrotado", mas quem perdeu foi a party.
+        outcome, evidence = autoboss._classify_notifications(
+            ["Você foi derrotado por Anomaly"], "Anomaly"
+        )
+        self.assertFalse(outcome)
+        self.assertIn("Você foi derrotado por Anomaly", evidence)
+
+    def test_you_were_defeated_by_boss_with_exclamation(self):
+        outcome, _ = autoboss._classify_notifications(
+            ["Você foi derrotado por Anomaly!"], "Anomaly"
+        )
+        self.assertFalse(outcome)
+
+    def test_boss_defeated_is_victory(self):
+        outcome, evidence = autoboss._classify_notifications(
+            ["Anomaly derrotado!"], "Anomaly"
+        )
+        self.assertTrue(outcome)
+        self.assertEqual(evidence, "Anomaly derrotado!")
+
+    def test_exp_delivered_boss_defeated_is_victory(self):
+        outcome, _ = autoboss._classify_notifications(
+            ["Exp acumulada entregue: 449.763 (boss derrotado)."], "Anomaly"
+        )
+        self.assertTrue(outcome)
+
+    def test_wipe_then_boss_kill_is_victory(self):
+        # A party morreu numa wave, mas o boss caiu na sequencia.
+        outcome, evidence = autoboss._classify_notifications(
+            [
+                "Party dizimada! Reiniciando a wave 1…",
+                "Boss derrotado!",
+                "Anomaly derrotado!",
+            ],
+            "Anomaly",
+        )
+        self.assertTrue(outcome)
+        self.assertIn("Anomaly derrotado!", evidence)
+
+    def test_only_wipe_is_defeat(self):
+        outcome, evidence = autoboss._classify_notifications(
+            ["Party dizimada! Voltando para a cidade…"], "Anomaly"
+        )
+        self.assertFalse(outcome)
+        self.assertIn("dizimada", evidence)
+
     def test_generic_boss_defeated_without_name(self):
         outcome, _ = autoboss._classify_notifications(["Boss derrotado!"], "Anomaly")
         self.assertTrue(outcome)
