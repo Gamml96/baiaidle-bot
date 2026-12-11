@@ -23,6 +23,9 @@ DEFAULT_SETTINGS = {
     "autoboss_max_levels": {},         # Nível máximo conquistado por boss: {"Infernal Demon": 345, "Grim Reaper": 278}
     "autoboss_blocked_levels": {},     # Limite de segurança após morte: {"Infernal Demon": 340}
     "autoboss_boss_names": {},         # Mapa índice -> nome do boss: {"1": "Infernal Demon"}
+    "ruinas_multiplier": 1,            # Multiplicador padrão das Ruínas: 1 (1x) ou 2 (2x)
+    "ruinas_last_tier": "dificil",     # Última aba de Ruínas usada: facil | medio | dificil
+    "ruinas_progress": {},             # Histórico local por masmorra: {"masmorra-4b": {"runs": 3, ...}}
 }
 
 _cached_settings = None

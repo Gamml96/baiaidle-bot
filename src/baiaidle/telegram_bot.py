@@ -91,6 +91,27 @@ from baiaidle.expedition import (
     get_expedition_run_info,
 )
 from baiaidle.tree import get_tree_status, run_auto_tree
+from baiaidle.ruinas import (
+    open_ruinas_menu,
+    close_ruinas_modal,
+    read_ruinas_overview,
+    read_ruinas_cards,
+    read_ruinas_all,
+    switch_ruinas_tier,
+    set_ruinas_multiplier,
+    enter_ruina,
+    monitor_ruina_run,
+    get_ruinas_reward,
+    close_ruinas_reward,
+    recommend_ruinas_card,
+    record_ruinas_read,
+    record_ruinas_run,
+    load_ruinas_cache,
+    normalize_ruinas_tier,
+    ruinas_tier_label,
+    format_pity_bar,
+    parse_ruinas_callback,
+)
 from baiaidle.halloween import (
     get_halloween_status,
     enter_halloween_invasion,
@@ -307,6 +328,7 @@ class TelegramController:
             BotCommand("codex", "📖 Gerenciar auto-completar do Codex"),
             BotCommand("daily", "🎁 Coletar recompensa diária"),
             BotCommand("expedicao", "🗺️ Salão e criação de salas de Expedição"),
+            BotCommand("ruinas", "🏛️ Masmorras das Ruínas (garantia/pity e 1x-2x)"),
             BotCommand("criarsala", "🚀 Criar sala de expedição (Go 10 / Nível Max)"),
             BotCommand("setexpchar", "👤 Definir personagem padrão da expedição"),
             BotCommand("print", "🖥️ Tirar print da tela do jogo"),
@@ -1968,6 +1990,63 @@ class TelegramController:
 
         elif data == "sub_party":
             await self.show_party_menu(update, context)
+
+        elif data == "sub_ruinas":
+            await self.show_ruinas_menu(update, context)
+
+        elif data == "btn_ruinas":
+            if self.action_lock.locked():
+                await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
+                return
+            await query.answer("⏳ Abrindo menu das Ruínas...")
+            async with self.action_lock:
+                try:
+                    if not await open_ruinas_menu(self.bot.tab):
+                        await query.message.reply_text(
+                            "❌ Não consegui abrir o menu das Ruínas.",
+                            reply_markup=InlineKeyboardMarkup(
+                                [[InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu")]]
+                            ),
+                        )
+                        return
+                    await self.show_ruinas_menu(update, context)
+                    await close_ruinas_modal(self.bot.tab)
+                except Exception as e:
+                    await query.message.reply_text(f"❌ Erro ao abrir Ruínas: {e}")
+
+        elif data.startswith("ruinas_tier_"):
+            tier = normalize_ruinas_tier(data.replace("ruinas_tier_", ""))
+            await self._send_ruinas_tier_list(update, tier, edit=True)
+
+        elif data == "ruinas_toggle_mult":
+            ov = await read_ruinas_overview(self.bot.tab) or {}
+            novo = 2 if (ov.get("mult_atual") or 1) == 1 else 1
+            async with self.action_lock:
+                atualizado = await set_ruinas_multiplier(self.bot.tab, novo)
+            if atualizado is None:
+                await query.answer("Não encontrei o seletor de multiplicador.", show_alert=True)
+            else:
+                await query.answer(f"Multiplicador agora é {novo}x.")
+            await self.show_ruinas_menu(update, context)
+
+        elif data == "ruinas_recommend":
+            await self._handle_ruinas_recommend(update, context)
+
+        elif data.startswith("ruinas_card_"):
+            masmorra_id = data[len("ruinas_card_"):]
+            tier = normalize_ruinas_tier(get_setting("ruinas_last_tier", "dificil"))
+            await self.show_ruinas_confirm(update, masmorra_id, tier)
+
+        elif data.startswith("ruinas_confirm_mult_"):
+            masmorra_id, tier = parse_ruinas_callback(data, "ruinas_confirm_mult_")
+            ov = await read_ruinas_overview(self.bot.tab) or {}
+            novo = 2 if (ov.get("mult_atual") or 1) == 1 else 1
+            async with self.action_lock:
+                await set_ruinas_multiplier(self.bot.tab, novo)
+            await self.show_ruinas_confirm(update, masmorra_id, tier)
+
+        elif data.startswith("ruinas_enter_"):
+            await self._handle_ruinas_enter(update, context, data)
 
         elif data == "sub_autoboss":
             await self.show_autoboss_menu(update, context)
@@ -3717,6 +3796,7 @@ class TelegramController:
             ],
             [
                 InlineKeyboardButton("🎉 Eventos & Overlays", callback_data="sub_eventos"),
+                InlineKeyboardButton("🏛️ Ruínas", callback_data="sub_ruinas"),
             ],
             [
                 InlineKeyboardButton("🔄 Atualizar Painel", callback_data="btn_menu"),
@@ -3873,6 +3953,307 @@ class TelegramController:
             await update.callback_query.message.reply_text(text, reply_markup=markup, parse_mode="Markdown")
         elif update.message:
             await update.message.reply_text(text, reply_markup=markup, parse_mode="Markdown")
+
+    # ============================================================
+    # MENU RUÍNAS (MASMORRAS)
+    # ============================================================
+
+    async def show_ruinas_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Submenu: Ruínas - visão geral da energia e escolha do grau."""
+        ov = await read_ruinas_overview(self.bot.tab) if self.bot.tab else None
+
+        if not ov:
+            text = (
+                "🏛️ *SISTEMA • RUÍNAS*\n"
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                "⚠️ Não foi possível ler o menu das Ruínas agora.\n"
+                "_Abra o jogo e tente novamente._"
+            )
+            keyboard = [
+                [InlineKeyboardButton("🔄 Tentar de novo", callback_data="btn_ruinas")],
+                [InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu")],
+            ]
+            await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+            return
+
+        mult = ov.get("mult_atual") or 1
+        custo = ov.get("custo_atual")
+        cache = load_ruinas_cache()
+        runs_total = sum(int(c.get("runs") or 0) for c in cache.values())
+
+        text = (
+            "🏛️ *SISTEMA • RUÍNAS*\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"⚡ *Energia:* `{ov.get('energia_atual')}/{ov.get('energia_max')}` "
+            f"({ov.get('premio_big', '?')})\n"
+            f"🎲 *Multiplicador atual:* `{mult}x` "
+            f"(custo por run: `{custo}` de energia)\n"
+            f"👤 *Personagem:* `{ov.get('personagem', '?')}`\n"
+            f"🔁 *Runs feitas pelo bot:* `{runs_total}`\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            "_Escolha o grau da masmorra:_"
+        )
+        keyboard = [
+            [
+                InlineKeyboardButton("🟢 Fácil", callback_data="ruinas_tier_facil"),
+                InlineKeyboardButton("🟡 Médio", callback_data="ruinas_tier_medio"),
+            ],
+            [
+                InlineKeyboardButton("🔴 Difícil", callback_data="ruinas_tier_dificil"),
+                InlineKeyboardButton("⭐ Ir pela garantia", callback_data="ruinas_recommend"),
+            ],
+            [
+                InlineKeyboardButton(f"🎲 {'2x' if mult == 1 else '1x'}", callback_data="ruinas_toggle_mult"),
+                InlineKeyboardButton("🔄 Atualizar", callback_data="sub_ruinas"),
+            ],
+            [InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu")],
+        ]
+        await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+
+    async def _send_ruinas_tier_list(self, update: Update, tier: str, edit: bool = True):
+        """Lista as masmorras do grau escolhido com pity e barra de progresso."""
+        tier_key = normalize_ruinas_tier(tier)
+        label = ruinas_tier_label(tier_key)
+        icon = {"facil": "🟢", "medio": "🟡", "dificil": "🔴"}.get(tier_key, "🏛️")
+
+        ov = await read_ruinas_overview(self.bot.tab) or {}
+        cards = await read_ruinas_cards(self.bot.tab, tier_key)
+        record_ruinas_read({tier_key: cards})
+        set_setting("ruinas_last_tier", tier_key)
+
+        rec = recommend_ruinas_card(cards)
+        custo = ov.get("custo_atual")
+
+        lines = [
+            f"{icon} *RUÍNAS • {label.upper()}*",
+            f"⚡ `{ov.get('energia_atual')}/{ov.get('energia_max')}` · "
+            f"custo `{custo}` ({ov.get('mult_atual', 1)}x)",
+            "",
+        ]
+        if not cards:
+            lines.append("_Nenhuma masmorra visível neste grau._")
+        for c in cards:
+            if c["is_locked"]:
+                status = "🔒 Bloqueada"
+            elif c["is_prox"]:
+                status = "⏳ Degrau seguinte"
+            elif not c["is_available"]:
+                status = "⛔ Indisponível"
+            else:
+                status = "✅"
+            lvl = f" `[{c['nivel_minimo']}]`" if c["nivel_minimo"] else ""
+            bar = format_pity_bar(c["pity_atual"], c["pity_max"])
+            faltam = f" · faltam {c['pity_faltam']}" if c["pity_faltam"] is not None else ""
+            mark = " ⭐" if rec and rec.get("id") == c["id"] else ""
+            lines.append(f"{status} *{c['nome']}*{lvl}{mark}")
+            lines.append(f"   👑 {c['chefe']} · 🎯 `{c['pity_txt']}`{faltam}")
+            lines.append(f"   {bar}")
+            lines.append("")
+        lines.append("_Toque em uma masmorra para ver detalhes e entrar:_")
+
+        keyboard = []
+        for i in range(0, len(cards), 2):
+            row = []
+            for c in cards[i:i + 2]:
+                if not c["is_available"]:
+                    continue
+                pity = c["pity_txt"] or "-"
+                row.append(InlineKeyboardButton(f"{c['nome'][:22]} ({pity})", callback_data=f"ruinas_card_{c['id']}"))
+            if row:
+                keyboard.append(row)
+
+        keyboard.append([
+            InlineKeyboardButton("🟢 Fácil", callback_data="ruinas_tier_facil"),
+            InlineKeyboardButton("🟡 Médio", callback_data="ruinas_tier_medio"),
+            InlineKeyboardButton("🔴 Difícil", callback_data="ruinas_tier_dificil"),
+        ])
+        keyboard.append([
+            InlineKeyboardButton("⭐ Ir pela garantia", callback_data="ruinas_recommend"),
+            InlineKeyboardButton("🏛️ Menu Ruínas", callback_data="sub_ruinas"),
+        ])
+
+        markup = InlineKeyboardMarkup(keyboard)
+        if edit:
+            await self.show_or_edit_menu(update, "\n".join(lines), markup)
+        elif update.callback_query and update.callback_query.message:
+            await update.callback_query.message.reply_text("\n".join(lines), reply_markup=markup, parse_mode="Markdown")
+        elif update.message:
+            await update.message.reply_text("\n".join(lines), reply_markup=markup, parse_mode="Markdown")
+
+    async def _send_ruinas_confirm(self, update: Update, card: dict, tier_key: str):
+        """Tela de confirmação da masmorra com toggle 1x/2x."""
+        ov = await read_ruinas_overview(self.bot.tab) or {}
+        mult = ov.get("mult_atual") or 1
+        custo = ov.get("custo_atual")
+        energia = ov.get("energia_atual") or 0
+        saldo_txt = f"⚠️ Energia insuficiente ({energia} < {custo})" if custo and energia < custo else "✅ Energia suficiente"
+        bar = format_pity_bar(card["pity_atual"], card["pity_max"])
+        drops = [d.get("item") for d in card.get("drops", []) if d.get("item")]
+        drops_txt = ", ".join(drops[:8]) if drops else "-"
+
+        text = (
+            f"⚔️ *CONFIRMAR ENTRADA*\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🏛️ *{card['nome']}* (`{card['id']}`)\n"
+            f"👑 Chefe: `{card['chefe']}`\n"
+            f"📊 Nível mínimo: `{card['nivel_minimo'] or '?'}`\n"
+            f"🎯 Garantia: `{card['pity_txt']}` · faltam `{card['pity_faltam']}`\n"
+            f"   {bar}\n"
+            f"📦 Pool ({len(drops)} itens): {drops_txt}\n"
+            f"⚡ Custo: `{custo}` · Disponível: `{energia}/{ov.get('energia_max')}` → {saldo_txt}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🎲 Multiplicador: *{mult}x*\n"
+            "_O multiplicador 2x conta 2 na garantia e custa o dobro de energia._"
+        )
+        keyboard = [
+            [InlineKeyboardButton(f"🎲 {'2x' if mult == 1 else '1x'} ({'dobro' if mult == 1 else 'simples'})",
+                                  callback_data=f"ruinas_confirm_mult_{card['id']}_{tier_key}")],
+            [InlineKeyboardButton("🚀 ENTRAR NA RUÍNA", callback_data=f"ruinas_enter_{card['id']}_{tier_key}")],
+            [InlineKeyboardButton("🔙 Voltar à lista", callback_data=f"ruinas_tier_{tier_key}")],
+        ]
+        await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+
+    async def show_ruinas_confirm(self, update: Update, masmorra_id: str, tier: str):
+        """Localiza a masmorra no grau indicado e mostra a confirmação."""
+        tier_key = normalize_ruinas_tier(tier)
+        cards = await read_ruinas_cards(self.bot.tab, tier_key)
+        card = next((c for c in cards if c["id"] == masmorra_id), None)
+        if card is None:
+            for t in ("facil", "medio", "dificil"):
+                cards = await read_ruinas_cards(self.bot.tab, t)
+                card = next((c for c in cards if c["id"] == masmorra_id), None)
+                if card:
+                    tier_key = t
+                    break
+        if card is None:
+            await self.show_or_edit_menu(
+                update,
+                f"❌ Ruína `{masmorra_id}` não encontrada no menu atual.",
+                InlineKeyboardMarkup([[InlineKeyboardButton("🏛️ Menu Ruínas", callback_data="sub_ruinas")]]),
+            )
+            return
+        await self._send_ruinas_confirm(update, card, tier_key)
+
+    async def _handle_ruinas_recommend(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Sugere e abre a confirmação da masmorra mais próxima de garantir o item."""
+        todos = []
+        for tier in ("facil", "medio", "dificil"):
+            cards = await read_ruinas_cards(self.bot.tab, tier)
+            for c in cards:
+                c["_tier"] = tier
+            todos.extend(cards)
+        record_ruinas_read({t: [c for c in todos if c.get("_tier") == t] for t in ("facil", "medio", "dificil")})
+
+        rec = recommend_ruinas_card(todos)
+        if not rec:
+            await self.show_or_edit_menu(
+                update,
+                "ℹ️ Nenhuma masmorra disponível no momento (bloqueadas ou sem energia).",
+                InlineKeyboardMarkup([[InlineKeyboardButton("🏛️ Menu Ruínas", callback_data="sub_ruinas")]]),
+            )
+            return
+        await self._send_ruinas_confirm(update, rec, rec.get("_tier", "dificil"))
+
+    async def _handle_ruinas_enter(self, update: Update, context: ContextTypes.DEFAULT_TYPE, data: str):
+        """Entra na masmorra confirmada e monitora a run."""
+        query = update.callback_query
+        if self.auto_boss_instance and self.auto_boss_instance.state.running:
+            await query.answer("⚠️ AutoBoss em execução.", show_alert=True)
+            return
+        if self.action_lock.locked():
+            await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
+            return
+
+        masmorra_id, tier = parse_ruinas_callback(data, "ruinas_enter_")
+
+        ov = await read_ruinas_overview(self.bot.tab) or {}
+        custo = ov.get("custo_atual")
+        energia = ov.get("energia_atual") or 0
+        if custo and energia < custo:
+            await query.answer("Sem energia suficiente para esta run.", show_alert=True)
+            await self.show_or_edit_menu(
+                update,
+                f"❌ *Energia insuficiente:* {energia}/{ov.get('energia_max')} · custo `{custo}`.\n"
+                "_A energia das Ruínas enche 10 por hora._",
+                InlineKeyboardMarkup([[InlineKeyboardButton("🏛️ Menu Ruínas", callback_data="sub_ruinas")]]),
+            )
+            return
+
+        mult = ov.get("mult_atual") or 1
+        async with self.action_lock:
+            self.bot.pause_hunt()
+            try:
+                ok, msg = await enter_ruina(self.bot.tab, masmorra_id, mult)
+                if not ok:
+                    await close_ruinas_modal(self.bot.tab)
+                    await query.message.reply_text(f"❌ {msg}")
+                    return
+
+                await close_ruinas_modal(self.bot.tab)
+                record_ruinas_run(masmorra_id)
+                await query.message.reply_text(
+                    f"🚀 *Entrando na Ruína:* {msg} ({mult}x)\n"
+                    f"⏳ Monitorando a run... avisarei ao concluir.",
+                    parse_mode="Markdown",
+                )
+
+                resultado = await monitor_ruina_run(
+                    self.bot.tab, msg, on_message=self.send_hunt_msg, timeout_min=25.0
+                )
+
+                if resultado.get("concluida"):
+                    cards = await self._refresh_ruinas_after_run(masmorra_id)
+                    if cards:
+                        await query.message.reply_text(
+                            f"🏛️ *Garantia atualizada ({masmorra_id}):* "
+                            f"`{cards['pity_txt']}` · faltam `{cards['pity_faltam']}`",
+                            parse_mode="Markdown",
+                        )
+                    target = await resolve_priority_hunt(self.bot.tab, getattr(self.bot, "hunt_stats", None))
+                    await change_hunt(self.bot.tab, target)
+                    await self.send_hunt_msg(f"🏹 Retornando caçada para: *{target}*")
+                else:
+                    await self.send_hunt_msg(
+                        "⚠️ Run das Ruínas sem confirmação de conclusão. "
+                        "Verifique a tela do jogo."
+                    )
+            except Exception as e:
+                await query.message.reply_text(f"❌ Erro na run das Ruínas: {e}")
+            finally:
+                self.bot.resume_hunt()
+
+    async def _refresh_ruinas_after_run(self, masmorra_id: str) -> dict | None:
+        """Reabre o menu das Ruínas e devolve o card atualizado da masmorra."""
+        try:
+            if not await open_ruinas_menu(self.bot.tab):
+                return None
+            for tier in ("facil", "medio", "dificil"):
+                cards = await read_ruinas_cards(self.bot.tab, tier)
+                card = next((c for c in cards if c["id"] == masmorra_id), None)
+                if card:
+                    record_ruinas_read({tier: cards})
+                    await close_ruinas_modal(self.bot.tab)
+                    return card
+            await close_ruinas_modal(self.bot.tab)
+        except Exception:
+            pass
+        return None
+
+    async def ruinas(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Comando /ruinas - abre o menu das Ruínas."""
+        if not self.bot or not self.bot.tab:
+            await update.message.reply_text("⚠️ O bot não está conectado ao jogo.")
+            return
+        await update.message.reply_text("⏳ Abrindo menu das Ruínas...")
+        async with self.action_lock:
+            try:
+                if not await open_ruinas_menu(self.bot.tab):
+                    await update.message.reply_text("❌ Não consegui abrir o menu das Ruínas.")
+                    return
+                await self.show_ruinas_menu(update, context)
+                await close_ruinas_modal(self.bot.tab)
+            except Exception as e:
+                await update.message.reply_text(f"❌ Erro ao abrir Ruínas: {e}")
 
     async def show_missoes_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
         """Submenu: Missões, Passe de Batalha, Tasks e Invasões."""
@@ -4792,6 +5173,8 @@ class TelegramController:
             await self.show_codex_menu(update, context)
         elif text in ["🎉 Eventos", "Eventos", "Eventos & Overlays", "eventos", "overlays"]:
             await self.show_eventos_menu(update, context)
+        elif text in ["🏛️ Ruínas", "Ruinas", "ruinas", "Masmorras", "masmorras"]:
+            await self.ruinas(update, context)
         elif text in ["📺 Twitch", "Twitch", "twitch"]:
             await self.show_twitch_menu(update, context)
         elif text.lower() in ["reiniciar", "restart", "reiniciar jogo", "reiniciar sessão", "reiniciar pagina"]:
@@ -5013,6 +5396,7 @@ async def main():
     application.add_handler(CommandHandler("reset", controller.reset))
     application.add_handler(CommandHandler("daily", controller.daily))
     application.add_handler(CommandHandler("expedicao", controller.expedicao))
+    application.add_handler(CommandHandler("ruinas", controller.ruinas))
     application.add_handler(CommandHandler("criarsala", controller.criarsala))
     application.add_handler(CommandHandler("setexpchar", controller.setexpchar))
     application.add_handler(CommandHandler("menu", controller.menu))
