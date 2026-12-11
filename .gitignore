@@ -37,6 +37,7 @@ graphify-out/
 
 #scratch dumps
 /scratch_*
+/scratch/
 
 # Estado local do usuário (não commitar)
 /config_user.json
