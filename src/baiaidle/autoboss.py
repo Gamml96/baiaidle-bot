@@ -446,19 +446,22 @@ async def get_boss_list(tab) -> tuple[str, list[BossInfo]]:
 
     js = """
     (() => {
-        const container = document.evaluate(
-            '//*[@id="boss-modal-body"]/div[5]/div[2]/div[1]/div[2]',
-            document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null
-        ).singleNodeValue;
-            
-        const chargesElement = document.querySelector(".boss-global b");
-        const charges = chargesElement ? chargesElement.innerText.trim() : "?/40";
+        const container =
+            document.querySelector("#boss-modal-body .boss-cardgrid") ||
+            document.querySelector("#boss-modal-body .sp-list");
+
+        const chargesElement =
+            document.querySelector("#boss-pills .prey-pill:not(.boss-passpill):not(.boss-speedpill) b") ||
+            document.querySelector(".boss-global b");
+        const charges = chargesElement
+            ? (chargesElement.textContent || chargesElement.innerText || "").trim()
+            : "?/40";
 
         if (!container) {
             return JSON.stringify({ found: false, error: "Container não encontrado" });
         }
 
-        const cards = Array.from(container.children);
+        const cards = Array.from(container.querySelectorAll(".boss-cell"));
         const bosses = [];
         const debug_info = []; // Guarda tudo que ele ver para o terminal
 
@@ -467,8 +470,12 @@ async def get_boss_list(tab) -> tuple[str, list[BossInfo]]:
             const statusElement = card.querySelector(".boss-cell-status");
             const button = card.querySelector(".boss-fight");
 
-            const name = nameElement ? nameElement.innerText.trim() : "Sem Nome";
-            const status = statusElement ? statusElement.innerText.trim() : "";
+            const name = nameElement
+                ? (nameElement.textContent || nameElement.innerText || "").trim()
+                : "Sem Nome";
+            const status = statusElement
+                ? (statusElement.textContent || statusElement.innerText || "").trim()
+                : "";
             const statusClass = statusElement ? statusElement.className : "";
             const disabled = button ? button.disabled : true;
 
@@ -487,7 +494,9 @@ async def get_boss_list(tab) -> tuple[str, list[BossInfo]]:
                     name: name,
                     status: status,
                     status_class: statusClass,
-                    button_text: button ? button.innerText.trim() : null,
+                    button_text: button
+                        ? (button.textContent || button.innerText || "").trim()
+                        : null,
                     button_disabled: disabled
                 });
             }
@@ -802,12 +811,12 @@ async def find_boss_card(tab, boss_name: str):
         
         const allNames = cards.map(c => {{
             const n = c.querySelector(".boss-cell-name");
-            return n ? n.innerText.trim() : "SEM NOME";
+            return n ? (n.textContent || n.innerText || "").trim() : "SEM NOME";
         }});
 
         const card = cards.find(element => {{
             const name = element.querySelector(".boss-cell-name");
-            return name && name.innerText.trim() === targetName;
+            return name && (name.textContent || name.innerText || "").trim() === targetName;
         }});
 
         if (!card) {{
@@ -825,9 +834,9 @@ async def find_boss_card(tab, boss_name: str):
 
         return JSON.stringify({{
             found: true,
-            name: nameElement ? nameElement.innerText.trim() : null,
-            status: status ? status.innerText.trim() : "",
-            button_text: button ? button.innerText.trim() : null,
+            name: nameElement ? (nameElement.textContent || nameElement.innerText || "").trim() : null,
+            status: status ? (status.textContent || status.innerText || "").trim() : "",
+            button_text: button ? (button.textContent || button.innerText || "").trim() : null,
             button_disabled: button ? button.disabled : null
         }});
     }})()
@@ -884,7 +893,7 @@ async def click_boss_card(
                         );
 
                     return name &&
-                        name.innerText.trim()
+                        (name.textContent || name.innerText || "").trim()
                             === bossName;
 
                 }}
@@ -1031,7 +1040,7 @@ async def debug_fight_button(
                         );
 
                     return name &&
-                        name.innerText.trim()
+                        (name.textContent || name.innerText || "").trim()
                             === bossName;
 
                 }}
@@ -1336,7 +1345,7 @@ async def get_fight_click_state(
                         );
 
                     return name &&
-                        name.innerText.trim()
+                        (name.textContent || name.innerText || "").trim()
                             === bossName;
 
                 }}
@@ -2688,7 +2697,7 @@ async def click_fight_button(
                         );
 
                     return name &&
-                        name.innerText.trim()
+                        (name.textContent || name.innerText || "").trim()
                             === bossName;
 
                 }}
