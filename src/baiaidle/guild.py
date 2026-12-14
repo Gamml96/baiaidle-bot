@@ -117,7 +117,26 @@ async def open_guild_activities(tab, pill: str = "daily", timeout: float = 8.0) 
     await tab.execute_script(f"""
     (() => {{ const p = document.querySelector('{pill_selector}'); if (p) p.click(); return !!p; }})()
     """)
-    await asyncio.sleep(0.5)
+
+    # Aguarda a pílula ficar ativa e os cards carregarem
+    start = asyncio.get_running_loop().time()
+    while (asyncio.get_running_loop().time() - start) < (timeout / 2):
+        st = parse_json_result(await tab.execute_script("""
+        (() => {
+            const pill = document.querySelector('#gw-pills .gw-pill.on');
+            const secs = document.querySelectorAll('.gwt-sec');
+            const cards = document.querySelectorAll('.gwt-card');
+            return JSON.stringify({
+                pill_active: pill ? pill.getAttribute('data-pill') : '',
+                secs: secs.length,
+                cards: cards.length,
+                ready: secs.length > 0 || cards.length > 0,
+            });
+        })()
+        """))
+        if isinstance(st, dict) and st.get("ready"):
+            break
+        await asyncio.sleep(0.2)
 
     # 5. Aguarda carregar cards/seções
     start = asyncio.get_running_loop().time()
@@ -168,7 +187,26 @@ async def _switch_guild_pill(tab, pill: str):
     await tab.execute_script(f"""
     (() => {{ const p = document.querySelector('#gw-pills .gw-pill[data-pill="{pill}"]'); if (p) p.click(); return !!p; }})()
     """)
-    await asyncio.sleep(0.6)
+
+    # Aguarda a pílula ficar ativa e os cards carregarem
+    start = asyncio.get_running_loop().time()
+    while (asyncio.get_running_loop().time() - start) < 8.0:
+        st = parse_json_result(await tab.execute_script("""
+        (() => {
+            const pill = document.querySelector('#gw-pills .gw-pill.on');
+            const secs = document.querySelectorAll('.gwt-sec');
+            const cards = document.querySelectorAll('.gwt-card');
+            return JSON.stringify({
+                pill_active: pill ? pill.getAttribute('data-pill') : '',
+                secs: secs.length,
+                cards: cards.length,
+                ready: secs.length > 0 || cards.length > 0,
+            });
+        })()
+        """))
+        if isinstance(st, dict) and st.get("ready") and st.get("pill_active") == pill:
+            break
+        await asyncio.sleep(0.2)
 
 
 async def _ensure_guild_pill(tab, category: str | None):
