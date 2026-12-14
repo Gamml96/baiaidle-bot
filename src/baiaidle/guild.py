@@ -94,7 +94,23 @@ async def open_guild_activities(tab, pill: str = "daily", timeout: float = 8.0) 
     await tab.execute_script("""
     (() => { const t = Array.from(document.querySelectorAll('.gw-tab')).find(x => x.getAttribute('data-group') === 'act'); if (t) t.click(); return !!t; })()
     """)
-    await asyncio.sleep(0.5)
+
+    # Aguarda a aba "Atividades" ficar ativa (classe 'active') e as pills aparecerem
+    start = asyncio.get_running_loop().time()
+    while (asyncio.get_running_loop().time() - start) < (timeout / 2):
+        st = parse_json_result(await tab.execute_script("""
+        (() => {
+            const actTab = Array.from(document.querySelectorAll('.gw-tab')).find(x => x.getAttribute('data-group') === 'act');
+            const pills = document.querySelector('#gw-pills');
+            return JSON.stringify({
+                act_active: actTab ? actTab.classList.contains('active') : false,
+                pills_visible: pills ? pills.offsetParent !== null : false,
+            });
+        })()
+        """))
+        if isinstance(st, dict) and st.get("act_active") and st.get("pills_visible"):
+            break
+        await asyncio.sleep(0.2)
 
     # 4. Clica na pílula desejada (daily/weekly/boss)
     pill_selector = f'#gw-pills .gw-pill[data-pill="{pill}"]'
