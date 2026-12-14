@@ -428,6 +428,23 @@ async def enter_ruina(tab, masmorra_id: str, mult: int | None = None) -> tuple[b
         if novo:
             overview = novo
 
+    # Verifica se o jogador está numa localização válida (não em Casa/cidade)
+    location_check = await tab.execute_script("""
+    (() => {
+        const wave = document.getElementById('wave-title');
+        const waveText = wave ? wave.innerText.trim() : '';
+        const isCasa = waveText === 'Casa' || waveText.includes('Casa');
+        const isCity = waveText === 'Cidade' || waveText.includes('Cidade');
+        return JSON.stringify({wave: waveText, isCasa, isCity, invalid: isCasa || isCity});
+    })()
+    """)
+    loc_data = parse_json_result(location_check)
+    if loc_data and loc_data.get("invalid"):
+        wave = loc_data.get("wave", "desconhecida")
+        msg = f"Não é possível entrar na Ruína a partir de '{wave}'. Vá para uma hunt primeiro."
+        log_ruinas(msg)
+        return False, msg
+
     res = await tab.execute_script(f"""
     (() => {{
         const card = document.querySelector('#masmorras-modal .ms-card2[data-id="{target}"]');
@@ -449,6 +466,24 @@ async def enter_ruina(tab, masmorra_id: str, mult: int | None = None) -> tuple[b
         msg = RUINAS_ERROS.get(reason, f"Não foi possível entrar na ruína ({reason}).")
         log_ruinas(f"Falha ao entrar em {target}: {reason}")
         return False, msg
+
+    # Verifica se o teleporte realmente aconteceu (modal fechou ou wave mudou)
+    await asyncio.sleep(1.5)
+    teleport_check = await tab.execute_script("""
+    (() => {
+        const modal = document.getElementById('masmorras-modal');
+        const modalHidden = !modal || modal.classList.contains('hidden') || modal.offsetParent === null;
+        const wave = document.getElementById('wave-title');
+        const waveText = wave ? wave.innerText.trim() : '';
+        return JSON.stringify({modalHidden, wave: waveText, teleported: modalHidden && waveText !== 'Casa'});
+    })()
+    """)
+    tp_data = parse_json_result(teleport_check)
+    if not tp_data or not tp_data.get("teleported"):
+        wave = tp_data.get("wave", "desconhecida")
+        modal_open = not tp_data.get('modalHidden')
+        log_ruinas(f"Teleporte para Ruína falhou - ainda em '{wave}', modal aberto: {modal_open}")
+        return False, f"Teleporte para a Ruína não ocorreu (ainda em '{wave}'). Verifique se você está numa hunt válida."
 
     nome = data.get("nome", masmorra_id)
     mult_txt = "2x" if (overview.get("mult_atual") == 2) else "1x"
