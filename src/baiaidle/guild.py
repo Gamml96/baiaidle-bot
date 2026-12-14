@@ -155,6 +155,21 @@ async def _switch_guild_pill(tab, pill: str):
     await asyncio.sleep(0.6)
 
 
+async def _ensure_guild_pill(tab, category: str | None):
+    """
+    Garante que a pílula correta (daily/weekly) esteja ativa para a categoria dada.
+    category: 'diaria' | 'semanal' | None (não troca se None).
+    """
+    if not category:
+        return
+    pill = "weekly" if category == "semanal" else "daily"
+    current = parse_json_result(await tab.execute_script("""
+    (() => { const p = document.querySelector('#gw-pills .gw-pill.on'); return p ? p.getAttribute('data-pill') : ''; })()
+    """))
+    if current != pill:
+        await _switch_guild_pill(tab, pill)
+
+
 async def interact_with_guild_tasks(tab, action="read", target_task_name=None, target_category=None):
     """
     Lê, aceita ou entrega tasks extraindo recompensas, seções (diárias/semanais)
@@ -391,25 +406,34 @@ async def track_task_on_hud(tab, task_name, category=None):
 
 
 async def process_guild_tasks(tab, on_message=None):
-    """Rotina autônoma: entrega concluídas, retoma em andamento, lista novas."""
+    """Rotina autônoma: entrega concluídas, retoma em andamento, lista novas.
+    Itera pelas abas Diária e Semanal para cobrir todas as tasks."""
     if not await open_guild_tasks(tab):
         return False, "Não foi possível abrir o menu da Guild."
 
-    data = await interact_with_guild_tasks(tab, action="read")
-    if not data:
-        await close_guild_modal(tab)
-        return False, "Nenhuma task encontrada na tela."
+    all_tasks = []
+    overview = {}
+    # Lê Diária + Semanal
+    for pill in ("daily", "weekly"):
+        await _switch_guild_pill(tab, pill)
+        data = await interact_with_guild_tasks(tab, action="read")
+        if isinstance(data, dict):
+            if not overview:
+                overview = data.get("overview", {})
+            all_tasks.extend(data.get("tasks", []))
+        elif isinstance(data, list):
+            all_tasks.extend(data)
 
-    tasks = data.get("tasks", []) if isinstance(data, dict) else data
-    overview = data.get("overview", {}) if isinstance(data, dict) else {}
-
+    tasks = all_tasks
     if not tasks:
         await close_guild_modal(tab)
         return False, "Nenhuma task encontrada na tela."
 
+    # 1. Entrega concluídas (precisa estar na aba correta para cada task)
     delivered = False
     for t in tasks:
         if t['is_completed'] and not t['disabled']:
+            await _ensure_guild_pill(tab, t.get('category'))
             await interact_with_guild_tasks(tab, action="deliver", target_task_name=t['name'], target_category=t.get('category'))
             if on_message:
                 cat_desc = f" ({t.get('category_label', '')})" if t.get('category_label') else ""
@@ -419,13 +443,22 @@ async def process_guild_tasks(tab, on_message=None):
 
     if delivered:
         clear_active_guild_task()
-        data = await interact_with_guild_tasks(tab, action="read")
-        tasks = data.get("tasks", []) if isinstance(data, dict) else data
-        overview = data.get("overview", {}) if isinstance(data, dict) else {}
+        # Re-lê ambas abas
+        all_tasks = []
+        for pill in ("daily", "weekly"):
+            await _switch_guild_pill(tab, pill)
+            data = await interact_with_guild_tasks(tab, action="read")
+            if isinstance(data, dict):
+                all_tasks.extend(data.get("tasks", []))
+            elif isinstance(data, list):
+                all_tasks.extend(data)
+        tasks = all_tasks
 
+    # 2. Retoma em andamento
     tasks_in_progress = [t for t in tasks if t['is_in_progress']]
     if tasks_in_progress:
         t = tasks_in_progress[0]
+        await _ensure_guild_pill(tab, t.get('category'))
         if not t['is_tracking']:
             await track_task_on_hud(tab, t['name'], t.get('category'))
         set_active_guild_task(t['name'], t.get('category'), t.get('hunt') or t['name'])
@@ -439,6 +472,7 @@ async def process_guild_tasks(tab, on_message=None):
             await on_message(f"🔄 *Retomando Task em Andamento{cat_desc}!*\nLocal: {t['name']}{lvl_str} (Progresso: {t['progress_pct']}%)")
         return True, "recuperada"
 
+    # 3. Disponíveis para aceitar
     available_tasks = [t for t in tasks if t['button'].lower() == 'aceitar' and not t['disabled']]
     await close_guild_modal(tab)
 
@@ -589,6 +623,7 @@ async def auto_select_best_guild_task(tab, avg_char_level: int, on_message=None)
     delivered = False
     for t in tasks:
         if t['is_completed'] and not t['disabled']:
+            await _ensure_guild_pill(tab, t.get('category'))
             await interact_with_guild_tasks(tab, action="deliver", target_task_name=t['name'], target_category=t.get('category'))
             if on_message:
                 cat = f" ({t.get('category_label', '')})" if t.get('category_label') else ""
@@ -605,6 +640,7 @@ async def auto_select_best_guild_task(tab, avg_char_level: int, on_message=None)
     in_prog = [t for t in tasks if t['is_in_progress']]
     if in_prog:
         t = in_prog[0]
+        await _ensure_guild_pill(tab, t.get('category'))
         if not t['is_tracking']: await track_task_on_hud(tab, t['name'], t.get('category'))
         set_active_guild_task(t['name'], t.get('category'), t.get('hunt') or t['name'])
         await go_to_guild_task_hunt(tab, t['name'], t.get('category'))
@@ -645,6 +681,7 @@ async def auto_select_best_guild_task(tab, avg_char_level: int, on_message=None)
         cat_label = chosen.get("category_label") or target_cat.capitalize()
         if on_message:
             await on_message(f"🤖 *AutoGuild:* Selecionando {cat_label} *{target_name}* ({diff.capitalize()}){' [lvl '+str(hl)+']' if hl else ''}.\n📊 Nível médio da Party: `{avg_char_level}`.")
+        await _ensure_guild_pill(tab, target_cat)
         await interact_with_guild_tasks(tab, action="accept", target_task_name=target_name, target_category=target_cat)
         set_active_guild_task(target_name, target_cat, target_name)
         went = False
