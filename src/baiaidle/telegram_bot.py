@@ -112,6 +112,18 @@ from baiaidle.ruinas import (
     format_pity_bar,
     parse_ruinas_callback,
 )
+from baiaidle.arena import (
+    open_arena_tab,
+    close_arena_modal,
+    read_arena_status,
+    ensure_fight_tab,
+    buy_attack_charge,
+    start_arena_fight,
+    challenge_friend_vip,
+    switch_arena_tab,
+    get_arena_history,
+    arena_quick_fight,
+)
 from baiaidle.halloween import (
     get_halloween_status,
     enter_halloween_invasion,
@@ -1994,6 +2006,9 @@ class TelegramController:
         elif data == "sub_ruinas":
             await self.show_ruinas_menu(update, context)
 
+        elif data == "sub_arena":
+            await self.show_arena_menu(update, context)
+
         elif data == "btn_ruinas":
             if self.action_lock.locked():
                 await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
@@ -2014,7 +2029,86 @@ class TelegramController:
                 except Exception as e:
                     await query.message.reply_text(f"❌ Erro ao abrir Ruínas: {e}")
 
-        elif data.startswith("ruinas_tier_"):
+        elif data == "btn_arena":
+            if self.action_lock.locked():
+                await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
+                return
+            await query.answer("⏳ Abrindo menu da Arena...")
+            async with self.action_lock:
+                try:
+                    if not await open_arena_tab(self.bot.tab):
+                        await query.message.reply_text(
+                            "❌ Não consegui abrir o menu da Arena.",
+                            reply_markup=InlineKeyboardMarkup(
+                                [[InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu")]]
+                            ),
+                        )
+                        return
+                    await self.show_arena_menu(update, context)
+                    await close_arena_modal(self.bot.tab)
+                except Exception as e:
+                    await query.message.reply_text(f"❌ Erro ao abrir Arena: {e}")
+
+        elif data == "arena_fight":
+            if self.action_lock.locked():
+                await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
+                return
+            await query.answer("⏳ Iniciando luta na Arena...")
+            async with self.action_lock:
+                try:
+                    ok, msg = await arena_quick_fight(self.bot.tab, buy_charges=True)
+                    await query.message.reply_text(f"{'✅' if ok else '❌'} {msg}")
+                except Exception as e:
+                    await query.message.reply_text(f"❌ Erro na luta da Arena: {e}")
+
+        elif data == "arena_friend":
+            if self.action_lock.locked():
+                await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
+                return
+            await query.answer("⏳ Desafiando amigo (VIP)...")
+            async with self.action_lock:
+                try:
+                    ok, msg = await challenge_friend_vip(self.bot.tab)
+                    await query.message.reply_text(f"{'✅' if ok else '❌'} {msg}")
+                except Exception as e:
+                    await query.message.reply_text(f"❌ Erro ao desafiar amigo: {e}")
+
+        elif data == "arena_buy_charge":
+            if self.action_lock.locked():
+                await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
+                return
+            await query.answer("⏳ Comprando carga de ataque...")
+            async with self.action_lock:
+                try:
+                    ok = await buy_attack_charge(self.bot.tab)
+                    await query.message.reply_text(f"{'✅' if ok else '❌'} {'Carga comprada!' if ok else 'Falha ao comprar carga.'}")
+                except Exception as e:
+                    await query.message.reply_text(f"❌ Erro ao comprar carga: {e}")
+
+        elif data == "arena_history":
+            if self.action_lock.locked():
+                await query.answer("⏳ Há outra ação em andamento. Aguarde.", show_alert=True)
+                return
+            await query.answer("⏳ Carregando histórico...")
+            async with self.action_lock:
+                try:
+                    if not await open_arena_tab(self.bot.tab):
+                        await query.message.reply_text("❌ Não consegui abrir a Arena.")
+                        return
+                    history = await get_arena_history(self.bot.tab, limit=10)
+                    await close_arena_modal(self.bot.tab)
+                    if not history:
+                        await query.message.reply_text("📜 Histórico vazio ou não disponível.")
+                        return
+                    lines = ["📜 *Últimas 10 lutas:*\n"]
+                    for h in history:
+                        res_emoji = {"win": "✅", "loss": "❌", "draw": "➖"}.get(h.get("result"), "❓")
+                        lines.append(f"{res_emoji} {h.get('opponent','?')} — {h.get('elo_change','?')} ({h.get('time','?')})")
+                    await query.message.reply_text("\n".join(lines), parse_mode="Markdown")
+                except Exception as e:
+                    await query.message.reply_text(f"❌ Erro ao carregar histórico: {e}")
+
+        elif data == "sub_ruinas":
             tier = normalize_ruinas_tier(data.replace("ruinas_tier_", ""))
             await self._send_ruinas_tier_list(update, tier, edit=True)
 
@@ -3799,6 +3893,10 @@ class TelegramController:
                 InlineKeyboardButton("🏛️ Ruínas", callback_data="sub_ruinas"),
             ],
             [
+                InlineKeyboardButton("⚔️ Arena PvP", callback_data="sub_arena"),
+                InlineKeyboardButton("⚡ Ações Rápidas", callback_data="sub_acoes"),
+            ],
+            [
                 InlineKeyboardButton("🔄 Atualizar Painel", callback_data="btn_menu"),
                 InlineKeyboardButton("❓ Ajuda", callback_data="btn_help"),
             ],
@@ -4007,6 +4105,62 @@ class TelegramController:
                 InlineKeyboardButton("🔄 Atualizar", callback_data="sub_ruinas"),
             ],
             [InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu")],
+        ]
+        await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+
+    async def show_arena_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Submenu: Arena PvP - visão geral do elo, cargas e ações."""
+        if not self.bot or not self.bot.tab:
+            await self.show_or_edit_menu(
+                update,
+                "⚠️ O bot não está conectado ao jogo.",
+                InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu")]]),
+            )
+            return
+
+        ov = await read_arena_status(self.bot.tab) if self.bot.tab else None
+
+        if not ov:
+            text = (
+                "⚔️ *SISTEMA • ARENA PvP*\n"
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                "⚠️ Não foi possível ler o menu da Arena agora.\n"
+                "_Abra o jogo e tente novamente._"
+            )
+            keyboard = [
+                [InlineKeyboardButton("🔄 Tentar de novo", callback_data="btn_arena")],
+                [InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu")],
+            ]
+            await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+            return
+
+        mult = 2 if ov.get("has_charges") == False else 1
+        text = (
+            "⚔️ *SISTEMA • ARENA PvP*\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🏆 *Elo:* `{ov.get('elo', '?')}` ({ov.get('league', '?')})\n"
+            f"📈 *Próxima liga:* {ov.get('next_league', '?')} "
+            f"({ov.get('next_gap', 0)} pts · {ov.get('next_progress', 0)}%)\n"
+            f"⚔️ *Vitórias/Derrotas/Empates:* `{ov.get('w', 0)} / {ov.get('d', 0)} / {ov.get('e', 0)}`\n"
+            f"⚡ *Cargas:* {'✅ Disponível' if ov.get('has_charges') else '❌ Sem cargas'}\n"
+            f"💰 *Comprar carga:* {ov.get('buy_price', '200kk')}\n"
+            f"👥 *Desafiar amigo:* {'✅ VIP' if ov.get('can_friend_challenge') else '❌ Requer VIP'}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            "_Escolha uma ação:_"
+        )
+        keyboard = [
+            [
+                InlineKeyboardButton("⚔️ Lutar (Auto)", callback_data="arena_fight"),
+                InlineKeyboardButton("👥 Desafiar Amigo (VIP)", callback_data="arena_friend"),
+            ],
+            [
+                InlineKeyboardButton("💰 Comprar Carga", callback_data="arena_buy_charge"),
+                InlineKeyboardButton("📜 Histórico", callback_data="arena_history"),
+            ],
+            [
+                InlineKeyboardButton("🔄 Atualizar", callback_data="sub_arena"),
+                InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu"),
+            ],
         ]
         await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
 
@@ -4254,6 +4408,22 @@ class TelegramController:
                 await close_ruinas_modal(self.bot.tab)
             except Exception as e:
                 await update.message.reply_text(f"❌ Erro ao abrir Ruínas: {e}")
+
+    async def arena(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Comando /arena - abre o menu da Arena PvP."""
+        if not self.bot or not self.bot.tab:
+            await update.message.reply_text("⚠️ O bot não está conectado ao jogo.")
+            return
+        await update.message.reply_text("⏳ Abrindo menu da Arena...")
+        async with self.action_lock:
+            try:
+                if not await open_arena_tab(self.bot.tab):
+                    await update.message.reply_text("❌ Não consegui abrir o menu da Arena.")
+                    return
+                await self.show_arena_menu(update, context)
+                await close_arena_modal(self.bot.tab)
+            except Exception as e:
+                await update.message.reply_text(f"❌ Erro ao abrir Arena: {e}")
 
     async def show_missoes_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
         """Submenu: Missões, Passe de Batalha, Tasks e Invasões."""
@@ -5175,6 +5345,8 @@ class TelegramController:
             await self.show_eventos_menu(update, context)
         elif text in ["🏛️ Ruínas", "Ruinas", "ruinas", "Masmorras", "masmorras"]:
             await self.ruinas(update, context)
+        elif text in ["⚔️ Arena", "Arena", "arena", "PvP", "pvp"]:
+            await self.arena(update, context)
         elif text in ["📺 Twitch", "Twitch", "twitch"]:
             await self.show_twitch_menu(update, context)
         elif text.lower() in ["reiniciar", "restart", "reiniciar jogo", "reiniciar sessão", "reiniciar pagina"]:
@@ -5397,6 +5569,7 @@ async def main():
     application.add_handler(CommandHandler("daily", controller.daily))
     application.add_handler(CommandHandler("expedicao", controller.expedicao))
     application.add_handler(CommandHandler("ruinas", controller.ruinas))
+    application.add_handler(CommandHandler("arena", controller.arena))
     application.add_handler(CommandHandler("criarsala", controller.criarsala))
     application.add_handler(CommandHandler("setexpchar", controller.setexpchar))
     application.add_handler(CommandHandler("menu", controller.menu))
