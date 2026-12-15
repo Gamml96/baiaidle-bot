@@ -4846,13 +4846,30 @@ class TelegramController:
                     except Exception:
                         states = {}
 
-        from baiaidle.overlays import get_event_text, has_active_event, OVERLAY_FRIENDLY_NAMES
+        from baiaidle.overlays import (
+            get_event_text, has_active_event, OVERLAY_FRIENDLY_NAMES,
+            get_worldboss_info, get_all_event_overlays,
+        )
 
         if has_active_event(states):
             evento = self._md(get_event_text(states)).replace("\n", " ").strip()
             evento_txt = evento[:300] + ("..." if len(evento) > 300 else "")
         else:
             evento_txt = "Nenhum evento ativo."
+
+        # Seções dedicadas para eventos de combate/eventos grandes
+        wb_info = get_worldboss_info(states)
+        eventos_grandes = get_all_event_overlays(states)
+
+        eventos_grandes_txt = ""
+        if eventos_grandes:
+            linhas = []
+            for ev in eventos_grandes:
+                txt = self._md(ev["texto"]).replace("\n", " · ").strip()
+                linhas.append(f"• *{ev['nome']}*: {txt[:200]}")
+            eventos_grandes_txt = "\n".join(linhas)
+        else:
+            eventos_grandes_txt = "_Nenhum evento de combate ativo._"
 
         overlays_visiveis = [
             OVERLAY_FRIENDLY_NAMES.get(key, key)
@@ -4869,6 +4886,7 @@ class TelegramController:
             "🎉 *SISTEMA • EVENTOS & OVERLAYS*\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"🎊 *Evento:* {evento_txt}\n\n"
+            f"👹 *Eventos de Combate:*\n{eventos_grandes_txt}\n\n"
             f"🧩 *Overlays detectados:*\n{overlays_txt}\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"{ocupado_txt}"

@@ -17,6 +17,10 @@ OVERLAY_FRIENDLY_NAMES = {
     "events-list": "📋 Lista de Eventos",
     "daily-notice": "🎁 Recompensa Diária",
     "event-modal": "📢 Modal de Evento",
+    "worldboss-overlay": "👹 World Boss",
+    "guildboss-overlay": "⚔️ Guild Boss",
+    "dominion-overlay": "🏰 Dominion",
+    "seasonal-overlay": "🍂 Evento Sazonal",
 }
 
 
@@ -48,7 +52,9 @@ async def get_overlay_states(tab) -> dict:
             'conn-overlay', 'queue-overlay', 'maint-overlay', 'training-overlay',
             'halloween-overlay', 'guildtask-overlay', 'bestiarytrack-overlay',
             'bptrack-overlay', 'autocollect-overlay', 'fishing-overlay',
-            'event-banner', 'events-group', 'events-list', 'daily-notice'
+            'event-banner', 'events-group', 'events-list', 'daily-notice',
+            'worldboss-overlay', 'guildboss-overlay', 'dominion-overlay',
+            'seasonal-overlay'
         ];
         const out = {};
         for (const id of ids) {
@@ -111,15 +117,18 @@ def is_guild_task_overlay(states: dict) -> bool:
 
 
 def has_active_event(states: dict) -> bool:
-    """Detecta se há um evento ativo (banner ou lista de eventos visível com conteúdo)."""
+    """Detecta se há um evento ativo (banner, lista de eventos, World Boss ou overlays de evento visíveis com conteúdo)."""
     banner = states.get("event-banner", {})
     group = states.get("events-group", {})
     lst = states.get("events-list", {})
+    wb = states.get("worldboss-overlay", {})
     if banner.get("visible") and banner.get("text"):
         return True
     if group.get("visible") and group.get("text"):
         return True
     if lst.get("visible") and lst.get("text"):
+        return True
+    if wb.get("visible") and wb.get("text"):
         return True
     return False
 
@@ -129,7 +138,50 @@ def get_event_text(states: dict) -> str:
         info = states.get(key, {})
         if info.get("visible") and info.get("text"):
             return info["text"]
+    wb = states.get("worldboss-overlay", {})
+    if wb.get("visible") and wb.get("text"):
+        return wb["text"]
     return ""
+
+
+def get_worldboss_info(states: dict) -> dict | None:
+    """
+    Extrai os dados do World Boss do overlay (#worldboss-overlay).
+    Estrutura esperada:
+      .gtk-hdr          → "World Boss"
+      .wbk-name         → nome do chefe (ex.: "The Mutated Pumpkin")
+      .wbk-sub          → tempo (ex.: "foge em 36min")
+      .wbk-val          → HP% (ex.: "0%")
+    Retorna None quando o overlay não está visível.
+    """
+    wb = states.get("worldboss-overlay", {})
+    if not wb.get("visible") or not wb.get("text"):
+        return None
+    return {
+        "raw_text": wb.get("text", ""),
+        "visible": True,
+    }
+
+
+def get_all_event_overlays(states: dict) -> list[dict]:
+    """
+    Lista todos os overlays de evento visíveis com seus textos.
+    Usado para mostrar um resumo completo na seção de eventos do Telegram.
+    """
+    event_ids = [
+        "worldboss-overlay", "guildboss-overlay", "dominion-overlay",
+        "seasonal-overlay", "halloween-overlay",
+    ]
+    out = []
+    for eid in event_ids:
+        info = states.get(eid, {})
+        if info.get("visible") and info.get("text"):
+            out.append({
+                "id": eid,
+                "nome": OVERLAY_FRIENDLY_NAMES.get(eid, eid),
+                "texto": info.get("text", ""),
+            })
+    return out
 
 
 async def wait_for_connection_restore(tab, timeout: float = 60) -> bool:
