@@ -13,7 +13,7 @@ from baiaidle.browser import (
     stop_virtual_display,
 )
 from baiaidle.login import login
-from baiaidle.actions import validate_sale, get_party_info, extract_member_level
+from baiaidle.actions import get_party_info, extract_member_level
 from baiaidle.hunts import get_current_hunt
 from baiaidle.sell import run_sell, HuntStats, is_training_location
 from baiaidle.recovery import (
@@ -328,16 +328,9 @@ class GameBot:
 
             if is_training:
                 mode_desc = "Casa (Dummies)" if train_type == "casa" else "Treino Online"
-                print(f"🧘‍♂️ Personagem detectado já em Treino: {current_loc} ({mode_desc}). Pulando validação de venda...")
+                print(f"🧘‍♂️ Personagem detectado já em Treino: {current_loc} ({mode_desc}).")
             else:
-                # ====================================================
-                # VALIDAÇÃO DE SESSÃO COM VENDA DE ITENS
-                # ====================================================
-                print("Validando sessão...")
-                validated = await validate_sale(self.tab)
-                if not validated:
-                    raise RuntimeError("Validação da sessão falhou.")
-                print("Sessão validada.")
+                print(f"✅ Sessão validada pela visualização do personagem ({current_loc or 'online'}). Pulando validação de venda...")
 
             # ====================================================
             # ESTADO

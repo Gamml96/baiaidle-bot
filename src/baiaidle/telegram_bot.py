@@ -2172,6 +2172,73 @@ class TelegramController:
         elif data == "sub_eventos":
             await self.show_eventos_menu(update, context)
 
+        elif data == "btn_worldboss_status":
+            await query.answer("Consultando World Boss...")
+            if not self.bot.tab:
+                await query.message.reply_text("⚠️ Navegador não conectado.")
+                return
+            from baiaidle.overlays import get_worldboss_modal_status
+            async with self.action_lock:
+                wb = await get_worldboss_modal_status(self.bot.tab, auto_open=True, close_after=True)
+            if not wb.get("ok"):
+                text = f"👹 *WORLD BOSS*\n━━━━━━━━━━━━━━━━━━━━━━━━━━\nℹ️ {self._md(wb.get('error', 'Indisponível.'))}"
+                kb = [
+                    [InlineKeyboardButton("🔄 Atualizar", callback_data="btn_worldboss_status")],
+                    [InlineKeyboardButton("🔙 Eventos", callback_data="sub_eventos")],
+                ]
+                await query.message.reply_text(text, reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+                return
+            if not wb.get("active"):
+                idle_msg = self._md(wb.get("idle_text") or "Nenhum chefe solto no mundo agora.")
+                text = f"👹 *WORLD BOSS*\n━━━━━━━━━━━━━━━━━━━━━━━━━━\nℹ️ {idle_msg}"
+                kb = [
+                    [InlineKeyboardButton("🔄 Atualizar", callback_data="btn_worldboss_status")],
+                    [InlineKeyboardButton("🔙 Eventos", callback_data="sub_eventos")],
+                ]
+                await query.message.reply_text(text, reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+                return
+            lines = [
+                "👹 *WORLD BOSS*",
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━",
+                f"*{self._md(wb.get('name') or 'Chefe do Mundo')}*",
+            ]
+            if wb.get("hp_pct"):
+                lines.append(f"❤️ HP: *{self._md(wb['hp_pct'])}*")
+            if wb.get("when"):
+                lines.append(f"⏱️ Status: {self._md(wb['when'])}")
+            if wb.get("entries"):
+                lines.append(f"🎟️ Entradas: *{self._md(wb['entries'])}*")
+            if wb.get("best_damage"):
+                lines.append(f"⚔️ {self._md(wb['best_damage'])}")
+            if wb.get("req"):
+                lines.append(f"📋 {self._md(wb['req'])}")
+            lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━")
+            if wb.get("can_enter"):
+                lines.append(f"✅ Liberado: *{self._md(wb.get('button_text') or 'Entrar')}*")
+                row_act = [InlineKeyboardButton("⚔️ Entrar no World Boss", callback_data="btn_worldboss_enter")]
+            else:
+                lines.append(f"⛔ {self._md(wb.get('button_text') or 'Indisponível')}")
+                row_act = [InlineKeyboardButton("🔄 Verificar novamente", callback_data="btn_worldboss_status")]
+            kb = [
+                row_act,
+                [
+                    InlineKeyboardButton("🔄 Atualizar", callback_data="btn_worldboss_status"),
+                    InlineKeyboardButton("🔙 Eventos", callback_data="sub_eventos"),
+                ],
+            ]
+            await query.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(kb), parse_mode="Markdown")
+
+        elif data == "btn_worldboss_enter":
+            await query.answer("Tentando entrar no World Boss...")
+            if not self.bot.tab:
+                await query.message.reply_text("⚠️ Navegador não conectado.")
+                return
+            from baiaidle.overlays import enter_worldboss
+            async with self.action_lock:
+                res = await enter_worldboss(self.bot.tab)
+            prefix = "✅ " if res.get("ok") else "⚠️ "
+            await query.message.reply_text(prefix + res.get("message", "Ação concluída."), parse_mode="Markdown")
+
         elif data == "sub_twitch":
             await self.show_twitch_menu(update, context)
 
@@ -4835,14 +4902,17 @@ class TelegramController:
     async def show_eventos_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
         """Submenu: Eventos ativos e overlays do jogo."""
         states = {}
+        wb_details = None
         ocupado = False
         if self.bot.tab:
             async with self._try_action_lock() as free:
                 ocupado = not free
                 if free:
                     try:
-                        from baiaidle.overlays import get_overlay_states
+                        from baiaidle.overlays import get_overlay_states, get_worldboss_overlay_details
                         states = await get_overlay_states(self.bot.tab)
+                        if states.get("worldboss-overlay", {}).get("visible"):
+                            wb_details = await get_worldboss_overlay_details(self.bot.tab)
                     except Exception:
                         states = {}
 
@@ -4860,6 +4930,18 @@ class TelegramController:
         # Seções dedicadas para eventos de combate/eventos grandes
         wb_info = get_worldboss_info(states)
         eventos_grandes = get_all_event_overlays(states)
+
+        wb_txt = ""
+        if wb_details:
+            extra_str = " · ".join(f"{self._md(k)}: {self._md(v)}" for k, v in (wb_details.get("extra") or {}).items())
+            wb_txt = (
+                f"\n👹 *World Boss:* *{self._md(wb_details.get('name') or 'Chefe do Mundo')}*"
+                f" ({self._md(wb_details.get('hp_pct') or '?')})"
+                + (f"\n   _{self._md(wb_details.get('sub'))}_" if wb_details.get("sub") else "")
+                + (f"\n   {extra_str}" if extra_str else "")
+            )
+        elif wb_info:
+            wb_txt = f"\n👹 *World Boss:* {self._md(wb_info.get('raw_text', '')).replace(chr(10), ' · ')[:180]}"
 
         eventos_grandes_txt = ""
         if eventos_grandes:
@@ -4885,7 +4967,7 @@ class TelegramController:
         text = (
             "🎉 *SISTEMA • EVENTOS & OVERLAYS*\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎊 *Evento:* {evento_txt}\n\n"
+            f"🎊 *Evento:* {evento_txt}{wb_txt}\n\n"
             f"👹 *Eventos de Combate:*\n{eventos_grandes_txt}\n\n"
             f"🧩 *Overlays detectados:*\n{overlays_txt}\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -4894,6 +4976,10 @@ class TelegramController:
             "_Você também pode forçar o reinício da página ou recuperar a sessão abaixo:_"
         )
         keyboard = [
+            [
+                InlineKeyboardButton("👹 Ver World Boss", callback_data="btn_worldboss_status"),
+                InlineKeyboardButton("⚔️ Entrar no World Boss", callback_data="btn_worldboss_enter"),
+            ],
             [
                 InlineKeyboardButton("🔄 Atualizar Status", callback_data="sub_eventos"),
                 InlineKeyboardButton("♻️ Reiniciar Página / Jogo", callback_data="btn_restart_game"),
