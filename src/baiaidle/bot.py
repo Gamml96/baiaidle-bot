@@ -287,7 +287,13 @@ class GameBot:
             print("Ativando bypass automático do Cloudflare em segundo plano...")
             await self.tab.enable_auto_solve_cloudflare_captcha()
 
-            await asyncio.sleep(3)
+            # LIGA O SHIELD ANTES DO LOGIN
+            # (resolve o Turnstile inicial em "Verificando..." que impede a UI)
+            self.cloudflare_monitor_task = asyncio.create_task(
+                self.monitor_cloudflare()
+            )
+
+            await asyncio.sleep(8)
 
             # ====================================================
             # LOGIN
@@ -313,12 +319,7 @@ class GameBot:
                 "Login realizado."
             )
 
-            # ====================================================
-            # LIGA O SHIELD ANTES DA VALIDAÇÃO
-            # ====================================================
-            self.cloudflare_monitor_task = asyncio.create_task(
-                self.monitor_cloudflare()
-            )
+            # (SHIELD anti-Cloudflare já está ativo desde antes do login)
 
             # ====================================================
             # DETECÇÃO INICIAL DE LOCALIZAÇÃO (TREINO / HUNT)

@@ -125,6 +125,62 @@ async def collect_offline_reward(tab, timeout=5) -> bool:
     return False
 
 
+async def wait_for_auth_ui_ready(tab, timeout=60) -> bool:
+    """
+    Aguarda a UI do login estar pronta.
+
+    O site usa Cloudflare Turnstile: enquanto ele está "Verificando...",
+    os campos de login (#auth-email, #auth-pass, #auth-submit) não existem
+    no DOM. O bypass automático (enable_auto_solve_cloudflare_captcha) vai
+    resolvendo o desafio ao fundo; aqui só aguardamos a UI ficar estável
+    antes de procurar os botões/campos.
+
+    Retorna True quando os campos de login estão visíveis (ou já autenticado).
+    """
+    js = """
+    (() => {
+        // Já logado? (o HUD existe)
+        const hud = document.getElementById('hud-nick');
+        if (hud) {
+            const r = hud.getBoundingClientRect();
+            const s = getComputedStyle(hud);
+            if (r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'
+                && (hud.innerText || '').trim()) {
+                return true;
+            }
+        }
+
+        // Senão: aguarda os campos do modal de login ficarem visíveis
+        const ids = ['auth-email', 'auth-pass', 'auth-submit'];
+        for (const id of ids) {
+            const el = document.getElementById(id);
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            const s = getComputedStyle(el);
+            if (
+                r.width > 0 && r.height > 0 &&
+                s.display !== 'none' && s.visibility !== 'hidden'
+            ) {
+                return true;
+            }
+        }
+        return false;
+    })()
+    """
+
+    attempts = int(timeout / 1.0)
+    for i in range(attempts):
+        result = await tab.execute_script(js)
+        value = extract_execute_result(result)
+        if value is True:
+            if i > 0:
+                print(f"Aguardando UI do login: pronta após ~{i}s.")
+            return True
+        await asyncio.sleep(1.0)
+
+    return False
+
+
 async def wait_for_auth_modal(tab, timeout=5) -> bool:
     """
     Aguarda o modal de autenticação ficar visível.
@@ -170,7 +226,19 @@ async def wait_for_auth_modal(tab, timeout=5) -> bool:
 async def open_login_modal(tab) -> bool:
     """
     Tenta abrir o modal usando JOGAR ou ENTRAR.
+
+    Antes de procurar os botões, aguarda a UI do login ficar pronta
+    (o Cloudflare Turnstile pode estar "Verificando...", sem os campos
+    ainda no DOM). O bypass automático resolve o desafio ao fundo.
     """
+    print("Aguardando UI do login (Cloudflare/app) ficar pronta...")
+    ui_ready = await wait_for_auth_ui_ready(tab, timeout=60)
+    if ui_ready:
+        # Se os campos já estão visíveis, o modal já está aberto
+        if await wait_for_auth_modal(tab, timeout=5):
+            print("Modal de login já estava visível; pulando os botões.")
+            return True
+
     jogar_js = """
     (() => {
         const buttons = Array.from(document.querySelectorAll('button'));
