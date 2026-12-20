@@ -189,6 +189,7 @@ class TelegramController:
         self._last_expedition_rooms = []
         self._last_twitch_shop = {}
         self._tw_purchase_running = False
+        self.natal_manager = None
 
         # Vincula o envio de mensagens do GameBot ao Telegram
         self.bot.on_message = self.send_hunt_msg
@@ -2171,6 +2172,83 @@ class TelegramController:
 
         elif data == "sub_eventos":
             await self.show_eventos_menu(update, context)
+
+        elif data == "sub_natal":
+            await self.show_natal_menu(update, context)
+
+        elif data == "btn_natal_deliver":
+            await query.answer("Entregando nas Renas...")
+            if not self.bot.tab:
+                await query.message.reply_text("⚠️ Navegador não conectado.")
+                return
+            from baiaidle.natal import deliver_renas
+            async with self.action_lock:
+                res = await deliver_renas(self.bot.tab, include_meta=True, close_after=True)
+            delivered = res.get("delivered") or []
+            mgr = self._get_natal_manager()
+            if delivered:
+                mgr.total_deliveries += len(delivered)
+                mgr.last_run_msg = f"{len(delivered)} entrega(s) (manual)"
+                detalhes = "\n".join(
+                    f"• *{self._md(d['name'])}*" + (f": {self._md(d['notice'])}" if d.get("notice") else "")
+                    for d in delivered
+                )
+                msg = f"🎄 *Entrega nas Renas concluída!*\n{detalhes}"
+            else:
+                mgr.last_run_msg = res.get("message", "Sem entregas")
+                msg = f"ℹ️ {self._md(res.get('message', 'Nenhuma entrega realizada.'))}"
+            if res.get("rewards_ready"):
+                msg += "\n\n🎁 *Prêmios de estrela prontos:*\n• " + "\n• ".join(
+                    self._md(x) for x in res["rewards_ready"]
+                )
+            if res.get("sleigh_ready"):
+                msg += "\n\n🛷 *Trenó pronto para recolher!*"
+            await query.message.reply_text(msg, parse_mode="Markdown")
+
+        elif data == "btn_natal_toggle":
+            mgr = self._get_natal_manager()
+            if mgr.running:
+                ok, msg = await mgr.stop()
+            else:
+                ok, msg = mgr.start()
+            await query.answer(msg[:180])
+            await self.show_natal_menu(update, context)
+
+        elif data == "sub_natal_trilha":
+            await self.show_natal_trilha_menu(update, context)
+
+        elif data == "btn_natal_trilha_claim":
+            await query.answer("Resgatando prêmios da Trilha...")
+            if not self.bot.tab:
+                await query.message.reply_text("⚠️ Navegador não conectado.")
+                return
+            from baiaidle.natal import claim_trilha_rewards
+            async with self.action_lock:
+                res = await claim_trilha_rewards(self.bot.tab, close_after=True)
+            claimed = res.get("claimed") or []
+            if claimed:
+                detalhes = "\n".join(
+                    f"• *{self._md(c['name'])}*" + (f": {self._md(c['notice'])}" if c.get("notice") else "")
+                    for c in claimed
+                )
+                msg = f"✨ *Prêmios resgatados na Trilha do Espírito!*\n{detalhes}"
+            else:
+                msg = f"ℹ️ {self._md(res.get('message', 'Nenhum prêmio liberado.'))}"
+            await query.message.reply_text(msg, parse_mode="Markdown")
+
+        elif data == "sub_natal_filhos":
+            await self.show_natal_filhos_menu(update, context)
+
+        elif data == "btn_natal_filho_fight":
+            await query.answer("Iniciando luta contra o Filho do Dragão...")
+            if not self.bot.tab:
+                await query.message.reply_text("⚠️ Navegador não conectado.")
+                return
+            from baiaidle.natal import start_filho_boss
+            async with self.action_lock:
+                res = await start_filho_boss(self.bot.tab)
+            prefix = "✅ " if res.get("ok") else "⚠️ "
+            await query.message.reply_text(prefix + res.get("message", "Ação concluída."), parse_mode="Markdown")
 
         elif data == "btn_worldboss_status":
             await query.answer("Consultando World Boss...")
@@ -4981,6 +5059,9 @@ class TelegramController:
                 InlineKeyboardButton("⚔️ Entrar no World Boss", callback_data="btn_worldboss_enter"),
             ],
             [
+                InlineKeyboardButton("🎄 Evento de Natal (Renas)", callback_data="sub_natal"),
+            ],
+            [
                 InlineKeyboardButton("🔄 Atualizar Status", callback_data="sub_eventos"),
                 InlineKeyboardButton("♻️ Reiniciar Página / Jogo", callback_data="btn_restart_game"),
             ],
@@ -4992,6 +5073,121 @@ class TelegramController:
                 InlineKeyboardButton("🔙 Menu Principal", callback_data="btn_menu"),
             ],
         ]
+        await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+
+    def _get_natal_manager(self):
+        if self.natal_manager is None:
+            from baiaidle.natal import NatalAutoManager
+            self.natal_manager = NatalAutoManager(
+                bot=self.bot,
+                action_lock=self.action_lock,
+                send_message=self.send_hunt_msg,
+                interval_seconds=300,
+            )
+        return self.natal_manager
+
+    async def show_natal_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Submenu: Evento de Natal (status e auto-entrega das Renas)."""
+        from baiaidle.natal import get_renas_status, format_renas_status
+        mgr = self._get_natal_manager()
+        status_data = {"ok": False, "error": "Navegador não conectado."}
+        ocupado = False
+        if self.bot.tab:
+            async with self._try_action_lock() as free:
+                ocupado = not free
+                if free:
+                    status_data = await get_renas_status(self.bot.tab, auto_open=True, close_after=True)
+                else:
+                    status_data = {"ok": False, "error": "Outra ação em andamento — tente atualizar."}
+
+        auto_txt = f"🟢 LIGADA (a cada {mgr.interval_seconds // 60} min)" if mgr.running else "⚪ DESLIGADA"
+        toggle_lbl = "⏹️ Parar Auto-Entrega" if mgr.running else "▶️ Ligar Auto-Entrega"
+        body_txt = format_renas_status(status_data)
+        text = (
+            "🎄 *EVENTO DE NATAL • RENAS*\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🤖 *Auto-entrega:* {auto_txt}\n"
+            f"📦 *Entregas feitas:* {mgr.total_deliveries}\n"
+            f"🕒 *Última execução:* {self._md(mgr.last_run_msg)}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{body_txt}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            "_Prêmios de estrela (.ss-premio.pode) não são resgatados automaticamente para evitar sobrescrever boosts ativos._"
+        )
+        keyboard = [
+            [
+                InlineKeyboardButton("🦌 Entregar Renas agora", callback_data="btn_natal_deliver"),
+                InlineKeyboardButton(toggle_lbl, callback_data="btn_natal_toggle"),
+            ],
+            [
+                InlineKeyboardButton("✨ Trilha do Espírito", callback_data="sub_natal_trilha"),
+                InlineKeyboardButton("🐉 Filhos do Dragão", callback_data="sub_natal_filhos"),
+            ],
+            [
+                InlineKeyboardButton("🔄 Atualizar", callback_data="sub_natal"),
+                InlineKeyboardButton("🔙 Eventos", callback_data="sub_eventos"),
+            ],
+        ]
+        await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+
+    async def show_natal_trilha_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Submenu: Trilha do Espírito (status e resgate de marcos)."""
+        from baiaidle.natal import get_trilha_status, format_trilha_status
+        status_data = {"ok": False, "error": "Navegador não conectado."}
+        if self.bot.tab:
+            async with self._try_action_lock() as free:
+                if free:
+                    status_data = await get_trilha_status(self.bot.tab, auto_open=True, close_after=True)
+                else:
+                    status_data = {"ok": False, "error": "Outra ação em andamento — tente atualizar."}
+
+        body_txt = format_trilha_status(status_data)
+        ready_count = sum(1 for s in status_data.get("steps", []) if s.get("can_claim"))
+        text = (
+            "✨ *NATAL • TRILHA DO ESPÍRITO*\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{body_txt}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        )
+        keyboard = []
+        if ready_count > 0:
+            keyboard.append([
+                InlineKeyboardButton(f"🎁 Resgatar {ready_count} Prêmio(s)", callback_data="btn_natal_trilha_claim"),
+            ])
+        keyboard.append([
+            InlineKeyboardButton("🔄 Atualizar", callback_data="sub_natal_trilha"),
+            InlineKeyboardButton("🔙 Natal", callback_data="sub_natal"),
+        ])
+        await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+
+    async def show_natal_filhos_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Submenu: Filhos do Dragão (status e iniciar boss do dia)."""
+        from baiaidle.natal import get_filhos_status, format_filhos_status
+        status_data = {"ok": False, "error": "Navegador não conectado."}
+        if self.bot.tab:
+            async with self._try_action_lock() as free:
+                if free:
+                    status_data = await get_filhos_status(self.bot.tab, auto_open=True, close_after=True)
+                else:
+                    status_data = {"ok": False, "error": "Outra ação em andamento — tente atualizar."}
+
+        body_txt = format_filhos_status(status_data)
+        current = next((f for f in status_data.get("fases", []) if f.get("state") == "current"), None)
+        text = (
+            "🐉 *NATAL • FILHOS DO DRAGÃO*\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{body_txt}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        )
+        keyboard = []
+        if current and current.get("can_fight"):
+            keyboard.append([
+                InlineKeyboardButton(f"⚔️ Enfrentar {current.get('name')}", callback_data="btn_natal_filho_fight"),
+            ])
+        keyboard.append([
+            InlineKeyboardButton("🔄 Atualizar", callback_data="sub_natal_filhos"),
+            InlineKeyboardButton("🔙 Natal", callback_data="sub_natal"),
+        ])
         await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
 
     async def show_twitch_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
