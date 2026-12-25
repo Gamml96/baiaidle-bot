@@ -2214,6 +2214,28 @@ class TelegramController:
             await query.answer(msg[:180])
             await self.show_natal_menu(update, context)
 
+        elif data == "sub_natal_treno":
+            await self.show_natal_treno_menu(update, context)
+
+        elif data == "btn_natal_treno_dispatch":
+            await query.answer("Despachando a rota mais eficiente...")
+            if not self.bot.tab:
+                await query.message.reply_text("⚠️ Navegador não conectado.")
+                return
+            from baiaidle.natal import dispatch_best_treno_route
+            async with self.action_lock:
+                res = await dispatch_best_treno_route(self.bot.tab, close_after=True)
+            mgr = self._get_natal_manager()
+            mgr.last_treno_msg = res.get("message", "")
+            if res.get("dispatched"):
+                mgr.total_dispatches += 1
+            prefix = "✅ " if res.get("ok") else "ℹ️ "
+            await query.message.reply_text(
+                prefix + self._md(res.get("message", "Ação concluída.")),
+                parse_mode="Markdown",
+            )
+            await self.show_natal_treno_menu(update, context)
+
         elif data == "sub_natal_trilha":
             await self.show_natal_trilha_menu(update, context)
 
@@ -5106,8 +5128,8 @@ class TelegramController:
         text = (
             "🎄 *EVENTO DE NATAL • RENAS*\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"🤖 *Auto-entrega:* {auto_txt}\n"
-            f"📦 *Entregas feitas:* {mgr.total_deliveries}\n"
+            f"🤖 *Auto-Natal (Renas + Trenó):* {auto_txt}\n"
+            f"📦 *Entregas feitas:* {mgr.total_deliveries} · 🛷 *Rotas despachadas:* {mgr.total_dispatches}\n"
             f"🕒 *Última execução:* {self._md(mgr.last_run_msg)}\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"{body_txt}\n"
@@ -5120,14 +5142,63 @@ class TelegramController:
                 InlineKeyboardButton(toggle_lbl, callback_data="btn_natal_toggle"),
             ],
             [
+                InlineKeyboardButton("🛷 Trenó (rotas)", callback_data="sub_natal_treno"),
                 InlineKeyboardButton("✨ Trilha do Espírito", callback_data="sub_natal_trilha"),
-                InlineKeyboardButton("🐉 Filhos do Dragão", callback_data="sub_natal_filhos"),
             ],
             [
+                InlineKeyboardButton("🐉 Filhos do Dragão", callback_data="sub_natal_filhos"),
                 InlineKeyboardButton("🔄 Atualizar", callback_data="sub_natal"),
+            ],
+            [
                 InlineKeyboardButton("🔙 Eventos", callback_data="sub_eventos"),
             ],
         ]
+        await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
+
+    async def show_natal_treno_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
+        """Submenu: Trenó (rotas, eficiência em Espírito/h e despacho)."""
+        from baiaidle.natal import get_treno_status, format_treno_status
+        mgr = self._get_natal_manager()
+        status_data = {"ok": False, "error": "Navegador não conectado."}
+        if self.bot.tab:
+            async with self._try_action_lock() as free:
+                if free:
+                    status_data = await get_treno_status(self.bot.tab, auto_open=True, close_after=True)
+                else:
+                    status_data = {"ok": False, "error": "Outra ação em andamento — tente atualizar."}
+
+        body_txt = format_treno_status(status_data)
+        best = status_data.get("best_route") or {}
+        auto_txt = f"🟢 LIGADO (a cada {mgr.interval_seconds // 60} min)" if mgr.running else "⚪ DESLIGADO"
+        text = (
+            "🛷 *NATAL • TRENÓ — A GRANDE ENTREGA*\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🤖 *Auto-despacho (rota mais eficiente):* {auto_txt}\n"
+            f"🛷 *Rotas despachadas:* {mgr.total_dispatches}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{body_txt}\n"
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            "_Eficiência = Espírito/hora da rota. A Entrega Expressa (1 voo/dia) não é despachada automaticamente._"
+        )
+        keyboard = []
+        if status_data.get("can_collect"):
+            keyboard.append([
+                InlineKeyboardButton(
+                    "🛷 Recolher e despachar a rota mais eficiente",
+                    callback_data="btn_natal_treno_dispatch",
+                ),
+            ])
+        elif best:
+            keyboard.append([
+                InlineKeyboardButton(
+                    f"🛷 Despachar {best.get('name')} (mais eficiente)",
+                    callback_data="btn_natal_treno_dispatch",
+                ),
+            ])
+        keyboard.append([
+            InlineKeyboardButton("🔄 Atualizar", callback_data="sub_natal_treno"),
+            InlineKeyboardButton("🔙 Natal", callback_data="sub_natal"),
+        ])
         await self.show_or_edit_menu(update, text, InlineKeyboardMarkup(keyboard))
 
     async def show_natal_trilha_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE = None):
