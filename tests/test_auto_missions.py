@@ -1,7 +1,6 @@
 import asyncio
 import json
 import unittest
-import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 
 from baiaidle.actions import get_party_average_level
@@ -26,44 +25,31 @@ class TestAutoMissions(unittest.IsolatedAsyncioTestCase):
         avg_empty = await get_party_average_level(tab)
         self.assertEqual(avg_empty, 999)
 
-    @pytest.mark.skip(reason="Pré-existente: bug no módulo Battlepass (choose_battlepass_mission não chamado). Não relacionado a Guild/Ruinas/Arena.")
     @patch("baiaidle.battlepass.open_battlepass", new_callable=AsyncMock)
     @patch("baiaidle.battlepass.close_battlepass", new_callable=AsyncMock)
     @patch("baiaidle.battlepass.deliver_battlepass_mission", new_callable=AsyncMock)
-    @patch("baiaidle.battlepass.get_tracked_battlepass_progress", new_callable=AsyncMock)
-    @patch("baiaidle.battlepass.choose_battlepass_mission", new_callable=AsyncMock)
-    async def test_auto_select_best_battlepass_order_and_level_filter(
+    async def test_auto_select_best_battlepass_sem_entregas_finaliza(
         self,
-        mock_choose,
-        mock_tracked,
         mock_deliver,
         mock_close,
         mock_open
     ):
+        # Passe atual: não há escolha de dificuldade/hunt fixa. Sem entregas
+        # pendentes, a rotina só coleta o que estiver pronto e finaliza.
         mock_open.return_value = True
         mock_close.return_value = True
-        # deliver_battlepass_mission returns (delivered: bool, pending_deliveries: list)
-        mock_deliver.return_value = (False, [])
-        mock_tracked.return_value = None
-        mock_choose.return_value = (True, "Missão iniciada")
-
-        tab = MagicMock()
-        fake_missions = [
-            {"index": 0, "name": "Elf", "difficulty": "facil", "level": 8, "locked": False, "completed": False},
-            {"index": 1, "name": "Dragon Lair", "difficulty": "media", "level": 80, "locked": False, "completed": False},
-            {"index": 2, "name": "Grim Reaper", "difficulty": "dificil", "level": 130, "locked": False, "completed": False},
-        ]
-        tab.execute_script = AsyncMock(return_value={
-            "result": {"result": {"value": json.dumps(fake_missions)}}
-        })
+        mock_deliver.return_value = (True, [])
 
         messages = []
         async def mock_msg(t, **kwargs):
             messages.append(t)
 
+        tab = MagicMock()
         success, status = await auto_select_best_battlepass(tab, avg_char_level=100, on_message=mock_msg)
         self.assertTrue(success)
-        mock_choose.assert_called_once_with(tab, "media", on_message=mock_msg)
+        self.assertEqual(status, "finalizado")
+        self.assertEqual(len(messages), 1)
+        self.assertIn("AutoPasse", messages[0])
 
     @patch("baiaidle.guild.open_guild_tasks", new_callable=AsyncMock)
     @patch("baiaidle.guild.close_guild_modal", new_callable=AsyncMock)

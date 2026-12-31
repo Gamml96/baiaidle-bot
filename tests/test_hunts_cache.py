@@ -89,19 +89,33 @@ class TestHuntsCache(unittest.IsolatedAsyncioTestCase):
         mock_open.assert_not_called()
 
     @patch("baiaidle.hunts.save_hunts_cache")
+    @patch("baiaidle.hunts.close_hunts_menu", new_callable=AsyncMock)
     @patch("baiaidle.hunts.open_hunts_menu", new_callable=AsyncMock)
-    async def test_get_hunts_list_force_refresh_opens_menu(self, mock_open, mock_save):
+    async def test_get_hunts_list_force_refresh_opens_menu(self, mock_open, mock_close, mock_save):
         mock_open.return_value = True
         tab = MagicMock()
-        tab.execute_script = AsyncMock(return_value={
-            "result": {"result": {"value": '[{"index": 1, "name": "Test Hunt", "level": 50, "raw_level": "lvl 50", "type": "EXP"}]'}}
-        })
 
-        hunts = await get_hunts_list(tab, force_refresh=True)
+        def _result(value):
+            return {"result": {"result": {"value": value}}}
+
+        # get_hunts_list percorre as 3 abas de tier (normal/nm/hl): para cada
+        # uma, seleciona a aba e extrai a grade. Só a aba normal tem a hunt.
+        tab.execute_script = AsyncMock(side_effect=[
+            _result('{"ok": true, "reason": "ok"}'),
+            _result('[{"name": "Test Hunt", "tier": "normal", "level": 50, "raw_level": "lvl 50", "type": "EXP"}]'),
+            _result('{"ok": true, "reason": "ok"}'),
+            _result('[]'),
+            _result('{"ok": true, "reason": "ok"}'),
+            _result('[]'),
+        ])
+
+        with patch("baiaidle.hunts.asyncio.sleep", new_callable=AsyncMock):
+            hunts = await get_hunts_list(tab, force_refresh=True)
         mock_open.assert_called_once()
         self.assertEqual(len(hunts), 1)
         self.assertEqual(hunts[0]["name"], "Test Hunt")
         self.assertEqual(hunts[0]["level"], 50)
+        self.assertEqual(hunts[0]["index"], 1)
         mock_save.assert_called_once()
 
 if __name__ == "__main__":
