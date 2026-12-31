@@ -203,8 +203,11 @@ class TelegramController:
     # ============================================================
 
     def authorized(self, update: Update) -> bool:
+        # Fail-closed: sem TELEGRAM_ALLOWED_USER_ID no .env, NINGUÉM controla
+        # o bot. (Antes era o contrário: sem o ID, qualquer pessoa que
+        # encontrasse o bot tinha acesso total, inclusive /print e compras.)
         if TELEGRAM_ALLOWED_USER_ID is None:
-            return True
+            return False
 
         user = update.effective_user
         if not user:
@@ -213,6 +216,21 @@ class TelegramController:
         return user.id == TELEGRAM_ALLOWED_USER_ID
 
     async def reject(self, update: Update):
+        if TELEGRAM_ALLOWED_USER_ID is None:
+            # Modo bloqueado: ajuda o dono a se configurar sem liberar acesso.
+            user = update.effective_user
+            user_id = user.id if user else "?"
+            msg = (
+                "🔒 Bot bloqueado: TELEGRAM_ALLOWED_USER_ID não configurado.\n"
+                f"Seu ID do Telegram é {user_id}. Defina "
+                f"TELEGRAM_ALLOWED_USER_ID={user_id} no .env e reinicie o bot."
+            )
+            if update.callback_query:
+                await update.callback_query.answer(msg, show_alert=True)
+            elif update.message:
+                await update.message.reply_text(msg)
+            return
+
         if update.callback_query:
             await update.callback_query.answer("⛔ Acesso não autorizado.", show_alert=True)
         elif update.message:
@@ -4561,6 +4579,7 @@ class TelegramController:
             pass
         return None
 
+    @authorized_only
     async def ruinas(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Comando /ruinas - abre o menu das Ruínas."""
         if not self.bot or not self.bot.tab:
@@ -4577,6 +4596,7 @@ class TelegramController:
             except Exception as e:
                 await update.message.reply_text(f"❌ Erro ao abrir Ruínas: {e}")
 
+    @authorized_only
     async def arena(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Comando /arena - abre o menu da Arena PvP."""
         if not self.bot or not self.bot.tab:
@@ -5888,6 +5908,14 @@ class TelegramController:
 async def main():
     if not TELEGRAM_BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN não configurado no .env.")
+
+    if TELEGRAM_ALLOWED_USER_ID is None:
+        print("=" * 60)
+        print("⚠️  TELEGRAM_ALLOWED_USER_ID NÃO CONFIGURADO NO .env")
+        print("⚠️  O bot está BLOQUEADO: nenhum comando será aceito.")
+        print("⚠️  Envie qualquer mensagem ao bot para receber seu ID,")
+        print("⚠️  defina TELEGRAM_ALLOWED_USER_ID=<seu id> e reinicie.")
+        print("=" * 60)
 
     controller = TelegramController()
 

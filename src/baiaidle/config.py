@@ -84,10 +84,10 @@ TELEGRAM_BOT_TOKEN = os.getenv(
     "",
 )
 
-# Opcional.
+# Obrigatório para controlar o bot (fail-closed).
 #
-# Se configurado, somente este usuário poderá controlar
-# o bot.
+# Somente este usuário poderá controlar o bot; sem ele,
+# todos os comandos são recusados.
 #
 # Exemplo:
 #
