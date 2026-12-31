@@ -51,7 +51,7 @@ BAIAKIDLE_URL=https://baiakidle.com
 BAIAKIDLE_LOGIN=seu_login
 BAIAKIDLE_PASSWORD=sua_senha
 TELEGRAM_BOT_TOKEN=token_do_bot
-# Opcional: restringe o controle a um usuário
+# Obrigatório: somente este usuário controla o bot (sem ele, ninguém controla)
 TELEGRAM_ALLOWED_USER_ID=123456789
 # Opcional
 CHROMIUM_BINARY=
