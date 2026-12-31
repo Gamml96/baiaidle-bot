@@ -99,6 +99,7 @@ class TestWatchdog(unittest.IsolatedAsyncioTestCase):
         bot.on_message = AsyncMock()
         bot.hunt_stats = MagicMock()
         bot.hunt_stats.default_hunt = "Dark Thais"
+        bot.hunt_stats.is_in_expedition = False
         bot.last_activity_time = time.time() - 900
         bot.touch_activity = MagicMock()
 
@@ -110,7 +111,9 @@ class TestWatchdog(unittest.IsolatedAsyncioTestCase):
 
         bot.ensure_hunt_running.side_effect = on_ensure_running
 
-        with patch("baiaidle.settings.get_setting", return_value=10):
+        with patch("baiaidle.settings.get_setting", return_value=10), \
+             patch("baiaidle.overlays.get_overlay_states", new_callable=AsyncMock, return_value={}), \
+             patch("baiaidle.expedition.is_in_expedition_run", new_callable=AsyncMock, return_value=False):
             await monitor_page_recovery(bot)
 
         bot.tab.go_to.assert_called_once()
@@ -142,6 +145,9 @@ class TestWatchdog(unittest.IsolatedAsyncioTestCase):
         bot.hunt_task.done.return_value = True
         bot.last_activity_time = time.time()
         bot.on_message = AsyncMock()
+        bot.hunt_stats = MagicMock()
+        bot.hunt_stats.is_in_expedition = False
+        bot.session_token = "tok_test"
 
         stop_event = asyncio.Event()
         bot.stop_event = stop_event
@@ -151,7 +157,9 @@ class TestWatchdog(unittest.IsolatedAsyncioTestCase):
 
         bot.ensure_hunt_running.side_effect = on_ensure_running
 
-        with patch("baiaidle.settings.get_setting", return_value=10):
+        with patch("baiaidle.settings.get_setting", return_value=10), \
+             patch("baiaidle.overlays.get_overlay_states", new_callable=AsyncMock, return_value={}), \
+             patch("baiaidle.expedition.is_in_expedition_run", new_callable=AsyncMock, return_value=False):
             await monitor_page_recovery(bot)
 
         bot.ensure_hunt_running.assert_called_once_with(force_restart=True)

@@ -150,6 +150,10 @@ MONK_PRIORITY = [
     "Grand Slam",
     "Iron Discipline",
     "Twin Palms I",
+    "Twin Palms II",
+    "Spiritual Outburst",
+    "Sanctuary",
+    "Guiding Presence",
     "Ascendant",
     "Iron Fists",
     "Tiger Style",
@@ -177,7 +181,10 @@ MONK_PRIORITY = [
     "Zenith",
     "Tranquility Ward",
     "Sacred Fist",
-    "Spirit Guard"
+    "Spirit Guard",
+    "Stone Skin",
+    "Balanced Stance",
+    "Guard"
 ]
 
 

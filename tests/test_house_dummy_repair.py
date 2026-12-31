@@ -46,10 +46,12 @@ class TestHouseDummyRepair(unittest.IsolatedAsyncioTestCase):
     @patch("baiaidle.sell.change_hunt", new_callable=AsyncMock)
     @patch("baiaidle.sell.get_hud_data", new_callable=AsyncMock)
     @patch("baiaidle.sell.get_current_hunt", new_callable=AsyncMock)
+    @patch("baiaidle.sell.resolve_target_hunt", new_callable=AsyncMock)
     @patch("baiaidle.sell.get_setting")
     async def test_manage_house_training_repairs_at_start_and_end(
-        self, mock_setting, mock_current_hunt, mock_hud, mock_change_hunt, mock_go_house, mock_repair, mock_sleep
+        self, mock_setting, mock_resolve_hunt, mock_current_hunt, mock_hud, mock_change_hunt, mock_go_house, mock_repair, mock_sleep
     ):
+        mock_resolve_hunt.return_value = "Rotworm"
         mock_go_house.return_value = True
         mock_setting.return_value = 100
         mock_hud.return_value = {"stamina_pct": "100%", "stamina_time": "42:00"}

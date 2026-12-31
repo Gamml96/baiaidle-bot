@@ -342,6 +342,7 @@ class TelegramController:
             BotCommand("daily", "🎁 Coletar recompensa diária"),
             BotCommand("expedicao", "🗺️ Salão e criação de salas de Expedição"),
             BotCommand("ruinas", "🏛️ Masmorras das Ruínas (garantia/pity e 1x-2x)"),
+            BotCommand("arena", "⚔️ Arena PvP (elo, cargas e lutas)"),
             BotCommand("criarsala", "🚀 Criar sala de expedição (Go 10 / Nível Max)"),
             BotCommand("setexpchar", "👤 Definir personagem padrão da expedição"),
             BotCommand("print", "🖥️ Tirar print da tela do jogo"),
@@ -5841,6 +5842,8 @@ class TelegramController:
 • /setexpchar <nome/voc> - Define o personagem padrão para expedições
 • /expedicao criar [nome] [auto_start] [nivel] - Cria sala personalizada
 • /expedicao sair - Sai ou desfaz o grupo da expedição
+• /ruinas - Masmorras das Ruínas (garantia/pity e multiplicador 1x-2x)
+• /arena - Arena PvP (elo, cargas, lutas e histórico)
 
 🎉 Eventos & Overlays do Jogo:
 • /eventos - Mostra eventos ativos no jogo (banner, modal, avisos)

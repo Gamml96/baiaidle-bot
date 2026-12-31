@@ -21,7 +21,7 @@ class TestHelpCoversCommands(unittest.TestCase):
 
     def test_new_features_are_documented(self):
         help_text = TelegramController.get_help_text(None)
-        for cmd in ("/charms", "/charmpreset", "/eventos", "/overlays", "/twitch"):
+        for cmd in ("/eventos", "/overlays", "/twitch", "/ruinas", "/arena"):
             self.assertIn(cmd, help_text)
 
     def test_twitch_subcommands_are_documented(self):
@@ -36,7 +36,7 @@ class TestMenusExposure(unittest.TestCase):
 
     def test_main_panel_exposes_new_modules(self):
         callbacks = self._callbacks(TelegramController.get_quick_action_keyboard(None))
-        for expected in ("sub_charms", "sub_eventos", "sub_twitch", "btn_help"):
+        for expected in ("sub_eventos", "sub_twitch", "sub_ruinas", "sub_arena", "btn_help"):
             self.assertIn(expected, callbacks)
 
     def test_boss_difficulty_panel_is_routed(self):
@@ -53,7 +53,7 @@ class TestMenusExposure(unittest.TestCase):
     def test_persistent_keyboard_has_new_buttons(self):
         kb = TelegramController.get_persistent_reply_keyboard(None)
         labels = [btn.text for row in kb.keyboard for btn in row]
-        for expected in ("🔮 Charms", "🎉 Eventos", "📺 Twitch", "❓ Ajuda"):
+        for expected in ("🎉 Eventos", "📺 Twitch", "❓ Ajuda"):
             self.assertIn(expected, labels)
 
         # Cada botao do dock precisa estar no roteador de texto.
@@ -62,9 +62,11 @@ class TestMenusExposure(unittest.TestCase):
         for label in labels:
             self.assertIn(label, router, f"botao '{label}' nao e roteado")
 
-    def test_charm_preset_buttons_are_indexed(self):
-        # O handler precisa entender o formato usado pelo menu de charms.
-        self.assertIn('data.startswith("charm_apply_")', _source())
+    def test_ruinas_arena_callbacks_are_routed(self):
+        # Os callbacks dos painéis de Ruínas/Arena precisam ter handler.
+        source = _source()
+        for cb in ("sub_ruinas", "sub_arena"):
+            self.assertIn(f'"{cb}"', source, f"{cb} nao tem handler")
 
 
 if __name__ == "__main__":

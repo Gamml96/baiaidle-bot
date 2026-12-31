@@ -21,3 +21,8 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+# Só a suíte oficial: scratch/ tem scripts manuais test_*.py que o pytest
+# coletaria (e quebraria) ao rodar `pytest -q` na raiz, como no CI.
+testpaths = ["tests"]
